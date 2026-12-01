@@ -34,6 +34,7 @@
   if (!DEMO) {
     const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY);
     const must = (r) => { if (r.error) throw new Error(r.error.message); return r.data; };
+    const pageAll = async (mk) => { let out = [], from = 0; for (;;) { const r = must(await mk().range(from, from + 999)); out = out.concat(r); if (r.length < 1000 || out.length >= 20000) break; from += 1000; } return out; };
     db = {
       async me() {
         const { data } = await sb.auth.getSession();
@@ -41,8 +42,8 @@
         const p = await sb.from("profiles").select("*").eq("id", data.session.user.id).single();
         return p.data || null;
       },
-      async signUp(name, phone, pw) {
-        const r = await sb.auth.signUp({ email: emailOf(phone), password: pw, options: { data: { name, phone } } });
+      async signUp(name, phone, pw, code) {
+        const r = await sb.auth.signUp({ email: emailOf(phone), password: pw, options: { data: { name, phone, code: code || "" } } });
         if (r.error) throw new Error(r.error.message);
         if (!r.data.session) { const s = await sb.auth.signInWithPassword({ email: emailOf(phone), password: pw }); if (s.error) throw new Error(s.error.message); }
       },
@@ -75,12 +76,13 @@
       async tasks() { return must(await sb.from("tasks").select("*").order("due_at", { ascending: true, nullsFirst: false })); },
       async addTask(t, uid) { must(await sb.from("tasks").insert({ ...t, created_by: uid })); },
       async delTask(id) { must(await sb.from("tasks").delete().eq("id", id)); },
-      async completions() { return must(await sb.from("completions").select("*")); },
+      async completions() { return pageAll(() => sb.from("completions").select("*").order("task_id").order("user_id")); },
       async setDone(taskId, uid, done) {
         if (done) must(await sb.from("completions").insert({ task_id: taskId, user_id: uid }));
         else must(await sb.from("completions").delete().eq("task_id", taskId).eq("user_id", uid));
       },
-      async profiles() { return must(await sb.from("profiles").select("*").order("name")); },
+      async profiles() { return pageAll(() => sb.from("profiles").select("*").order("name").order("id")); },
+      async settings() { try { const r = await sb.rpc("public_settings"); return r.data || {}; } catch (e) { return {}; } },
       async setRole(id, role) { must(await sb.from("profiles").update({ role }).eq("id", id)); },
       async list(t, o = {}) {
         let q = sb.from(t).select(o.sel || "*");
@@ -174,6 +176,7 @@
     const nid = (a) => Math.max(0, ...a.map((x) => x.id)) + 1;
     db = {
       async me() { return S.profiles.find((p) => p.id === S.cur) || null; },
+      async settings() { return {}; },
       async signUp(name, phone) { const p = { id: crypto.randomUUID(), name, phone, role: "student" }; S.profiles.push(p); S.cur = p.id; save(); },
       async signIn(phone) { const p = S.profiles.find((x) => x.phone === phone); if (!p) throw new Error("الرقم أو كلمة السر غلط"); S.cur = p.id; save(); },
       async signOut() { S.cur = null; save(); },
@@ -216,19 +219,24 @@
   const isStaff = () => me && (me.role === "admin" || me.role === "comanager");
   const roleName = { admin: "مدير", comanager: "مساعد المدير", student: "طالب" };
 
+  let SET = {};
   async function boot() {
+    try { SET = await db.settings(); } catch (e) { SET = {}; }
     try { me = await db.me(); } catch (e) { me = null; }
     render();
   }
 
   function renderAuth(mode) {
     $app.innerHTML = `<div class="auth"><h1>${esc(C.APP_NAME)}</h1>
+      ${SET.banner ? `<div class="card"><b>${esc(SET.banner)}</b></div>` : ""}
       ${DEMO ? '<div class="card mut">نسخة تجريبية للمعاينة: البيانات على موبايلك بس. دخّل أي رقم من الأرقام الموجودة أو سجّل جديد.</div>' : ""}
       <div class="tabs"><button class="${mode === "in" ? "" : "sec"}" id="t-in">دخول</button><button class="${mode === "up" ? "" : "sec"}" id="t-up">حساب جديد</button></div>
       <form id="f">
         ${mode === "up" ? '<label>الاسم</label><input name="name" required autocomplete="name">' : ""}
+        ${mode === "up" && SET.signup_mode === "closed" ? '<div class="card mut">التسجيل مقفول دلوقتي. كلّم مدير التطبيق.</div>' : ""}
         <label>رقم الموبايل</label><input name="phone" required inputmode="numeric" autocomplete="tel" placeholder="01xxxxxxxxx">
         <label>كلمة السر (٦ حروف أو أرقام على الأقل)</label><input name="pw" type="password" required minlength="6" autocomplete="${mode === "up" ? "new-password" : "current-password"}">
+        ${mode === "up" && SET.signup_mode === "code" ? '<label>كود الدفعة</label><input name="code" required maxlength="40" autocomplete="off">' : ""}
         <button class="full" type="submit">${mode === "up" ? "إنشاء الحساب" : "دخول"}</button>
       </form></div>`;
     document.getElementById("t-in").onclick = () => renderAuth("in");
@@ -238,10 +246,10 @@
       const f = new FormData(e.target);
       const phone = String(f.get("phone")).trim();
       try {
-        if (mode === "up") await db.signUp(String(f.get("name")).trim(), phone, String(f.get("pw")));
+        if (mode === "up") await db.signUp(String(f.get("name")).trim(), phone, String(f.get("pw")), String(f.get("code") || "").trim());
         else await db.signIn(phone, String(f.get("pw")));
         await boot();
-      } catch (err) { toast(err.message.includes("already") ? "الرقم ده مسجل قبل كده" : err.message); }
+      } catch (err) { toast(err.message.includes("already") ? "الرقم ده مسجل قبل كده" : /database error/i.test(err.message) ? "التسجيل مقفول دلوقتي أو الكود غلط" : err.message); }
     };
   }
 
@@ -257,8 +265,21 @@
   const NAVT = ["home", "tasks", "materials", "dash", "me"];
   const TITLES = { sums: "ملخصات الطلبة", ses: "مجموعات المذاكرة", links: "روابط مهمة", polls: "تصويت", qa: "أسئلة وأجوبة", report: "بلاغ أو اقتراح", gloss: "قاموس المصطلحات", skills: "قوايم المهارات", rot: "جدول التدريب", tlog: "ساعات التدريب", prep: "جهّز للتدريب", cases: "حالات تعليمية", decks: "كروت الحفظ", deck: "مراجعة", mock: "امتحان تجريبي", focus: "مؤقت التركيز", progress: "تقدمي", ann: "الإعلانات", mistakes: "بنك الأخطاء", schedule: "جدول المحاضرات", courses: "المقررات والامتحانات", course: "المقرر", quizzes: "الكويزات", quiz: "كويز", ai: "أدوات الذكاء الاصطناعي", team: "الفريق" };
 
+  function renderPending() {
+    $app.innerHTML = `<div class="auth"><h1>${esc(C.APP_NAME)}</h1><div class="card"><b>حسابك اتسجّل ✅</b><div class="mut" style="margin-top:6px">بانتظار موافقة مدير التطبيق. أول ما يوافق هتقدر تدخل على كل حاجة. جرّب تفتح تاني بعد شوية.</div></div><button class="full" id="rf">تحديث</button><button class="full sec" id="lo" style="margin-top:8px">خروج</button></div>`;
+    document.getElementById("rf").onclick = () => boot();
+    document.getElementById("lo").onclick = async () => { await db.signOut(); me = null; render(); };
+  }
+  function renderMaint() {
+    $app.innerHTML = `<div class="auth"><h1>${esc(C.APP_NAME)}</h1><div class="card"><b>التطبيق تحت الصيانة دلوقتي 🛠️</b><div class="mut" style="margin-top:6px">${esc(SET.banner || "هيرجع بعد شوية.")}</div></div><button class="full" id="rf">تحديث</button><button class="full sec" id="lo" style="margin-top:8px">خروج</button></div>`;
+    document.getElementById("rf").onclick = () => boot();
+    document.getElementById("lo").onclick = async () => { await db.signOut(); me = null; render(); };
+  }
+
   async function render() {
     if (!me) return renderAuth("in");
+    if (me.approved === false && me.role === "student") return renderPending();
+    if (SET.maintenance === "on" && !isStaff()) return renderMaint();
     const I = ICONS;
     const tabs = [["home", I.home, "الرئيسية"], ["tasks", I.tasks, "المهام"], ["materials", I.book, "المواد"]];
     if (isStaff()) tabs.push(["dash", I.chart, "المتابعة"]);
@@ -351,6 +372,7 @@
       ${(() => { const seen = Number(localStorage.getItem("annseen") || 0); const un = anns.filter((a) => new Date(a.created_at) > seen).length; const top = anns.filter((a) => a.pinned)[0] || anns[0];
         return top ? `<div class="card next" data-go2="ann"><span class="ic">${ICONS.bell}</span><div><div class="mut">إعلان${un ? ` · ${un} جديد` : ""}</div><b>${esc(top.title)}</b></div></div>` : ""; })()}
       ${(() => { const r = lsj("recent", [])[0]; return r ? `<div class="card next" data-go2="materials" style="cursor:pointer"><span class="ic">${ICONS.book}</span><div><div class="mut">كمّل من حيث وقفت</div><b>${esc(r.title)}</b></div></div>` : ""; })()}
+      ${SET.banner ? `<div class="card next"><span class="ic">${ICONS.bell}</span><div><b>${esc(SET.banner)}</b></div></div>` : ""}
       ${alerts.length ? `<div class="card"><b>تنبيهات</b>${alerts.slice(0, 5).map((a) => `<div class="alert ${a[0]}" data-go2="${a[2]}">${esc(a[1])}</div>`).join("")}</div>` : ""}
       <div class="grid">${boxes.map((b) => `<button class="box" data-go2="${b[0]}"><span class="ic">${b[1]}</span><span>${b[2]}</span>${b[3] ? `<small>${b[3]}</small>` : ""}</button>`).join("")}</div>`;
   }
@@ -791,17 +813,18 @@
     const [ls, cs] = await Promise.all([db.list("lectures"), db.list("courses")]);
     const p2 = (n) => String(n).padStart(2, "0");
     const loc = (d) => `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}T${p2(d.getHours())}${p2(d.getMinutes())}00`;
+    const ic = (v) => String(v == null ? "" : v).replace(/[\\;,]/g, "\\$&").replace(/[\r\n]+/g, " ");
     const ev = [];
     ls.forEach((l) => {
       const [h, m] = l.start_time.split(":").map(Number);
       const d = new Date(); d.setHours(h, m, 0, 0);
       while (d.getDay() !== l.dow) d.setDate(d.getDate() + 1);
       const e = new Date(d); if (l.end_time) { const [eh, em] = l.end_time.split(":").map(Number); e.setHours(eh, em); } else e.setHours(h + 1);
-      ev.push(`BEGIN:VEVENT\r\nUID:lec${l.id}@nursing\r\nDTSTAMP:${loc(new Date())}\r\nDTSTART;TZID=Africa/Cairo:${loc(d)}\r\nDTEND;TZID=Africa/Cairo:${loc(e)}\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:${l.course}\r\nLOCATION:${l.place || ""}\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:DISPLAY\r\nDESCRIPTION:${l.course}\r\nEND:VALARM\r\nEND:VEVENT`);
+      ev.push(`BEGIN:VEVENT\r\nUID:lec${l.id}@nursing\r\nDTSTAMP:${loc(new Date())}\r\nDTSTART;TZID=Africa/Cairo:${loc(d)}\r\nDTEND;TZID=Africa/Cairo:${loc(e)}\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:${ic(l.course)}\r\nLOCATION:${ic(l.place)}\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:DISPLAY\r\nDESCRIPTION:${ic(l.course)}\r\nEND:VALARM\r\nEND:VEVENT`);
     });
     cs.filter((c) => c.exam_at && new Date(c.exam_at) > new Date()).forEach((c) => {
       const d = new Date(c.exam_at), e = new Date(d.getTime() + 2 * 36e5);
-      ev.push(`BEGIN:VEVENT\r\nUID:exam${c.id}@nursing\r\nDTSTAMP:${loc(new Date())}\r\nDTSTART;TZID=Africa/Cairo:${loc(d)}\r\nDTEND;TZID=Africa/Cairo:${loc(e)}\r\nSUMMARY:امتحان ${c.name}\r\nBEGIN:VALARM\r\nTRIGGER:-P1D\r\nACTION:DISPLAY\r\nDESCRIPTION:امتحان ${c.name} بكرة\r\nEND:VALARM\r\nEND:VEVENT`);
+      ev.push(`BEGIN:VEVENT\r\nUID:exam${c.id}@nursing\r\nDTSTAMP:${loc(new Date())}\r\nDTSTART;TZID=Africa/Cairo:${loc(d)}\r\nDTEND;TZID=Africa/Cairo:${loc(e)}\r\nSUMMARY:امتحان ${ic(c.name)}\r\nBEGIN:VALARM\r\nTRIGGER:-P1D\r\nACTION:DISPLAY\r\nDESCRIPTION:امتحان ${ic(c.name)} بكرة\r\nEND:VALARM\r\nEND:VEVENT`);
     });
     const txt = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Nursing//AR\r\n${ev.join("\r\n")}\r\nEND:VCALENDAR`.replace(/\\r\\n/g, "\r\n");
     const a = document.createElement("a");
@@ -970,6 +993,7 @@
     const d = new FormData(f), file = d.get("file");
     const url = String(d.get("url") || "").trim();
     if (!(file && file.size) && !url) throw new Error("اختار ملف أو حط لينك");
+    if (url && !/^https:\/\//i.test(url)) throw new Error("اللينك لازم يبدأ بـ https://");
     if (file && file.size > 50 * 1024 * 1024) throw new Error("الملف أكبر من 50 ميجا");
     toast("جاري الرفع...");
     const old = d.get("repl") ? (await db.materials()).find((m) => String(m.id) === String(d.get("repl"))) : null;
