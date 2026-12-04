@@ -37,7 +37,8 @@ async function sendAll(subs: any[], payload: unknown) {
   }));
   return { sent, gone, failed };
 }
-const KINDS: [string, number, string][] = [["d1", 24 * 36e5, "بعد يوم"], ["h3", 3 * 36e5, "بعد 3 ساعات"], ["h1", 36e5, "بعد ساعة"]];
+const D = 24 * 36e5;
+const KINDS: [string, number, string][] = [["d7", 7 * D, "بعد 7 أيام"], ["d4", 4 * D, "بعد 4 أيام"], ["d2", 2 * D, "بعد يومين"], ["d1", 24 * 36e5, "بعد يوم"], ["h3", 3 * 36e5, "بعد 3 ساعات"], ["h1", 36e5, "بعد ساعة"]];
 const WINDOW = 35 * 6e4;
 
 Deno.serve(async (req) => {
@@ -63,7 +64,7 @@ Deno.serve(async (req) => {
       const secret = await getKey("cron_secret");
       if (!secret || req.headers.get("x-cron-secret") !== secret) return J({ error: "auth" }, 401);
       const now = Date.now();
-      const { data: courses } = await sb.from("courses").select("id,name,year,exam_at").gt("exam_at", new Date(now).toISOString()).lt("exam_at", new Date(now + 25 * 36e5).toISOString());
+      const { data: courses } = await sb.from("courses").select("id,name,year,exam_at").gt("exam_at", new Date(now).toISOString()).lt("exam_at", new Date(now + 7 * 24 * 36e5 + 36e5).toISOString());
       const out: unknown[] = [];
       for (const c of courses || []) {
         const ms = new Date(c.exam_at).getTime() - now;
