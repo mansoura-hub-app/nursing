@@ -883,7 +883,7 @@
     const ic = (v) => String(v == null ? "" : v).replace(/[\\;,]/g, "\\$&").replace(/[\r\n]+/g, " ");
     const d = new Date(c.exam_at), e = new Date(d.getTime() + 2 * 36e5);
     const al = (t, txt) => `BEGIN:VALARM\r\nTRIGGER:${t}\r\nACTION:DISPLAY\r\nDESCRIPTION:${txt}\r\nEND:VALARM`;
-    return `BEGIN:VEVENT\r\nUID:exam${c.id}@nursing\r\nDTSTAMP:${z(new Date())}\r\nDTSTART:${z(d)}\r\nDTEND:${z(e)}\r\nSUMMARY:${"امتحان " + ic(c.name)}\r\n${al("-P1D", "امتحان " + ic(c.name) + " بكرة")}\r\n${al("-PT3H", "امتحان " + ic(c.name) + " بعد 3 ساعات")}\r\n${al("-PT1H", "امتحان " + ic(c.name) + " بعد ساعة")}\r\nEND:VEVENT`;
+    return `BEGIN:VEVENT\r\nUID:exam${c.id}@nursing\r\nDTSTAMP:${z(new Date())}\r\nDTSTART:${z(d)}\r\nDTEND:${z(e)}\r\nSUMMARY:${"امتحان " + ic(c.name)}\r\n${al("-P7D", "امتحان " + ic(c.name) + " بعد 7 أيام")}\r\n${al("-P4D", "امتحان " + ic(c.name) + " بعد 4 أيام")}\r\n${al("-P2D", "امتحان " + ic(c.name) + " بعد يومين")}\r\n${al("-P1D", "امتحان " + ic(c.name) + " بكرة")}\r\n${al("-PT3H", "امتحان " + ic(c.name) + " بعد 3 ساعات")}\r\n${al("-PT1H", "امتحان " + ic(c.name) + " بعد ساعة")}\r\nEND:VEVENT`;
   };
   act.examIcs = async (el, id) => {
     const c = (await db.list("courses", { eq: { id } }))[0]; if (!c || !c.exam_at) return;
@@ -1192,7 +1192,7 @@
   }
   async function notifCard() {
     const st = await notifState();
-    const msg = { "ios-install": "على الآيفون لازم تضيف التطبيق للشاشة الرئيسية الأول: اضغط زر المشاركة في سفاري ثم \"إضافة إلى الشاشة الرئيسية\"، وافتح التطبيق من الأيقونة وبعدين فعّل الإشعارات.", unsupported: "المتصفح ده مش بيدعم الإشعارات. جرّب كروم على أندرويد، أو أضف التطبيق للشاشة الرئيسية.", denied: "الإشعارات متقفلة للتطبيق ده في إعدادات المتصفح أو الموبايل. افتح إعدادات الموقع واسمح بالإشعارات وبعدين ارجع هنا.", off: "الإشعارات مقفولة. فعّلها عشان يجيلك تنبيه قبل الامتحان بيوم وبـ3 ساعات وبساعة، حتى لو التطبيق مقفول.", on: "الإشعارات شغالة ✅ هيجيلك تنبيه قبل الامتحان بيوم وبـ3 ساعات وبساعة." }[st];
+    const msg = { "ios-install": "على الآيفون لازم تضيف التطبيق للشاشة الرئيسية الأول: اضغط زر المشاركة في سفاري ثم \"إضافة إلى الشاشة الرئيسية\"، وافتح التطبيق من الأيقونة وبعدين فعّل الإشعارات.", unsupported: "المتصفح ده مش بيدعم الإشعارات. جرّب كروم على أندرويد، أو أضف التطبيق للشاشة الرئيسية.", denied: "الإشعارات متقفلة للتطبيق ده في إعدادات المتصفح أو الموبايل. افتح إعدادات الموقع واسمح بالإشعارات وبعدين ارجع هنا.", off: "الإشعارات مقفولة. فعّلها عشان يجيلك تنبيه قبل الامتحان بـ7 أيام و4 أيام ويومين ويوم و3 ساعات وساعة، حتى لو التطبيق مقفول.", on: "الإشعارات شغالة ✅ هيجيلك تنبيه قبل الامتحان بـ7 أيام و4 أيام ويومين ويوم و3 ساعات وساعة." }[st];
     return `<div class="card"><b>🔔 إشعارات الامتحانات</b><div class="mut" style="margin:6px 0">${msg}</div>
       ${st === "off" ? `<button class="full" data-act="pushOn">فعّل الإشعارات</button>` : ""}${st === "on" ? `<div class="row">${me.role === "admin" ? `<button class="sec" data-act="pushTest">جرّب إشعار دلوقتي</button>` : ""}<button class="sec" data-act="pushOff">إيقاف</button></div>` : ""}</div>`;
   }
