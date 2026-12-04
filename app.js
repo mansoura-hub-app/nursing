@@ -25,6 +25,10 @@
     back: S('<path d="M9 5l7 7-7 7"/>'),
   };
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const TGT = ["courses", "subjects", "subject_items", "announcements", "tasks", "decks", "glossary", "checklists", "cases", "links", "polls", "rotations", "study_sessions", "summaries", "quizzes", "lectures", "materials", "topics"];
+  let LASTTG = null, ME_GRP = null, ME_STAFF = false;
+  const curT = () => (LASTTG && LASTTG.length ? LASTTG : ME_STAFF ? ["A", "B", "C", "D"] : ME_GRP ? [ME_GRP] : ["A", "B", "C", "D"]);
+  const withT = (t, row) => (TGT.includes(t) && !(row && row.targets) ? { ...row, targets: curT() } : row);
   const toast = (m) => { const t = document.getElementById("toast"); t.textContent = m; t.className = "show"; setTimeout(() => (t.className = ""), 2200); };
   const emailOf = (phone) => phone.replace(/\D/g, "") + "@hub-students.app";
   const CAIRO = "Africa/Cairo";
@@ -100,9 +104,9 @@
           if (up.error) throw new Error(up.error.message);
           url = sb.storage.from("materials").getPublicUrl(path).data.publicUrl;
         }
-        must(await sb.from("subject_items").insert({ subject_id: it.subject_id, section: it.section, title: it.title, body: it.body || null, url, created_by: uid }));
+        must(await sb.from("subject_items").insert({ targets: curT(), subject_id: it.subject_id, section: it.section, title: it.title, body: it.body || null, url, created_by: uid }));
       },
-      async addSubject(x) { must(await sb.from("subjects").insert(x)); },
+      async addSubject(x) { must(await sb.from("subjects").insert({ targets: curT(), ...x })); },
       async pushCall(mode) {
         const { data } = await sb.auth.getSession();
         const r = await fetch(C.SUPABASE_URL + "/functions/v1/exam-push", { method: "POST", headers: { "Content-Type": "application/json", apikey: C.SUPABASE_ANON_KEY, Authorization: "Bearer " + (data.session ? data.session.access_token : "") }, body: JSON.stringify({ mode }) });
@@ -120,11 +124,11 @@
           if (up.error) throw new Error(up.error.message);
           url = sb.storage.from("materials").getPublicUrl(path).data.publicUrl;
         }
-        must(await sb.from("materials").insert({ title: m.title, course: m.course, url, created_by: uid, term: m.term || null, version: m.version || 1 }));
+        must(await sb.from("materials").insert({ targets: curT(), title: m.title, course: m.course, url, created_by: uid, term: m.term || null, version: m.version || 1 }));
       },
       async delMaterial(id) { must(await sb.from("materials").delete().eq("id", id)); },
       async tasks() { return must(await sb.from("tasks").select("*").order("due_at", { ascending: true, nullsFirst: false })); },
-      async addTask(t, uid) { must(await sb.from("tasks").insert({ ...t, created_by: uid })); },
+      async addTask(t, uid) { must(await sb.from("tasks").insert({ targets: curT(), ...t, created_by: uid })); },
       async delTask(id) { must(await sb.from("tasks").delete().eq("id", id)); },
       async completions() { return pageAll(() => sb.from("completions").select("*").order("task_id").order("user_id")); },
       async setDone(taskId, uid, done) {
@@ -140,7 +144,7 @@
         if (o.order) q = q.order(o.order[0], { ascending: o.order[1] !== false });
         return must(await q.limit(o.limit || 1000));
       },
-      async insert(t, row) { const d = must(await sb.from(t).insert(row).select()); return Array.isArray(d) && !Array.isArray(row) ? d[0] : d; },
+      async insert(t, row) { row = Array.isArray(row) ? row.map((x) => withT(t, x)) : withT(t, row); const d = must(await sb.from(t).insert(row).select()); return Array.isArray(d) && !Array.isArray(row) ? d[0] : d; },
       async del(t, id) { must(await sb.from(t).delete().eq("id", id)); },
       async upsert(t, rows) { must(await sb.from(t).upsert(rows)); },
       async delWhere(t, eq, col, ids) { let q = sb.from(t).delete(); for (const k in eq) q = q.eq(k, eq[k]); if (col) q = q.in(col, ids); must(await q); },
@@ -366,6 +370,7 @@
     if (!me) return renderAuth("in");
     if (me.approved === false && me.role === "student") return renderPending();
     if (SET.maintenance === "on" && !isStaff()) return renderMaint();
+    ME_GRP = me.grp_code || null; ME_STAFF = isStaff();
     if (me.role === "student" && !me.grp_code) return renderGroupPick();
     const I = ICONS;
     const tabs = [["home", I.home, "الرئيسية"], ["tasks", I.tasks, "المهام"], ["materials", I.book, "المواد"]];
@@ -1003,7 +1008,24 @@
   act.again = () => { lastRes = null; render(); };
   act.delQuiz = (el, id) => confirm("تحذف الكويز؟") && run(async () => { await db.del("quizzes", id); go("quizzes"); });
 
+  const TGFORMS = ["addAnn", "addDeck", "addGl", "addCk", "addRo", "addCase", "addLink", "addPoll", "addCourse", "addTopics", "addLect", "addQuiz", "addItem", "addSubject", "addTask", "addMat"];
+  document.addEventListener("submit", (e) => {
+    const f = e.target; if (!f || !f.querySelector) return;
+    const boxes = f.querySelectorAll("input[name=tg]");
+    LASTTG = null;
+    if (boxes.length) { LASTTG = [...boxes].filter((b) => b.checked).map((b) => b.value); if (!LASTTG.length) { e.preventDefault(); e.stopImmediatePropagation(); toast("اختار جروب واحد على الأقل"); } }
+  }, true);
+  function injectTg() {
+    if (!isStaff()) return;
+    document.querySelectorAll("form[data-act]").forEach((f) => {
+      if (!TGFORMS.includes(f.dataset.act) || f.querySelector("input[name=tg]")) return;
+      const box = document.createElement("div"); box.className = "mut"; box.style.cssText = "margin:8px 0;display:flex;gap:10px;flex-wrap:wrap;align-items:center";
+      box.innerHTML = "<b>يظهر لمجموعة:</b>" + ["A", "B", "C", "D"].map((g) => `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" name="tg" value="${g}" checked style="width:auto"> ${g}</label>`).join("");
+      const btn = f.querySelector("button[type=submit], button:not([type]), button.full"); btn ? btn.parentNode.insertBefore(box, btn) : f.appendChild(box);
+    });
+  }
   function bind() {
+    injectTg();
     document.querySelectorAll("form[data-act=saveGroup]").forEach(bindGrp);
     document.querySelectorAll("[data-act]").forEach((el) => {
       const h = act[el.dataset.act];
