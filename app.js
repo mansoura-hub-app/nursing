@@ -91,6 +91,7 @@
         }
         must(await sb.from("subject_items").insert({ subject_id: it.subject_id, section: it.section, title: it.title, body: it.body || null, url, created_by: uid }));
       },
+      async addSubject(x) { must(await sb.from("subjects").insert(x)); },
       async oldCount() { const r = await sb.from("materials").select("id", { count: "exact", head: true }); return r.count || 0; },
       async addMaterial(m, file, uid) {
         let url = m.url || null;
@@ -234,6 +235,7 @@
       async subjects() { return [...S.subjects].sort((a, b) => a.ord - b.ord).map((x) => { const c = { material: 0, summary: 0, question: 0 }; S.subject_items.filter((i) => i.subject_id === x.id).forEach((i) => c[i.section]++); return { ...x, counts: c }; }); },
       async subjectItems(sid) { return { subject: S.subjects.find((x) => String(x.id) === String(sid)) || null, items: S.subject_items.filter((i) => String(i.subject_id) === String(sid)).sort((a, b) => a.ord - b.ord) }; },
       async addItem(it, file) { S.subject_items.push({ id: nid(S.subject_items), ...it, url: it.url || (file ? "#" : null), ord: 99, created_at: iso(0) }); save(); },
+      async addSubject(x) { S.subjects.push({ id: nid(S.subjects), ...x }); save(); },
       async oldCount() { return S.materials.length; },
       async tasks() { return [...S.tasks].sort((a, b) => new Date(a.due_at) - new Date(b.due_at)); },
       async addTask(t) { S.tasks.push({ id: nid(S.tasks), ...t }); save(); },
@@ -1003,7 +1005,8 @@
   async function viewSubjects() {
     const [subs, old] = await Promise.all([db.subjects(), db.oldCount()]);
     let h = "";
-    if (!subs.length) h += `<div class="empty">لسه مفيش مواد. هتظهر هنا أول ما تتضاف.</div>`;
+    if (me.role === "admin") h += `<details class="card" ${subs.length ? "" : "open"}><summary>+ مادة جديدة</summary><form data-act="addSubject"><input name="name" maxlength="120" placeholder="اسم المادة" required><input name="emoji" maxlength="4" placeholder="رمز إيموجي (اختياري) مثلا 🫀"><input name="description" maxlength="500" placeholder="وصف قصير (اختياري)"><button class="full">إضافة المادة</button></form></details>`;
+    if (!subs.length) h += `<div class="empty">لسه مفيش مواد. ${me.role === "admin" ? "اضغط \"+ مادة جديدة\" فوق عشان تضيف أول مادة." : "هتظهر هنا أول ما تتضاف."}</div>`;
     else h += `<div class="grid">${subs.map((x) => { const n = x.counts.material + x.counts.summary + x.counts.question; return `<button class="box" data-go2="subject" data-p="${x.id}"><span style="font-size:34px;line-height:1">${esc(x.emoji || "📘")}</span><b>${esc(x.name)}</b>${x.description ? `<span class="mut" style="font-size:12.5px">${esc(x.description)}</span>` : ""}<small>${n} عنصر</small></button>`; }).join("")}</div>`;
     if (old > 0) h += `<button class="sec full" style="margin-top:14px" data-go2="oldmats">📦 ملفات قديمة (${old})</button>`;
     return h;
@@ -1019,6 +1022,7 @@
     items.forEach((i) => by[i.section] && by[i.section].push(i));
     const lbl = { material: ["اسم الملف / المحاضرة", "وصف (اختياري)"], summary: ["عنوان الملخص", "نص الملخص"], question: ["السؤال", "الإجابة"] };
     let h = `<div class="card"><div class="row"><span style="font-size:34px;line-height:1">${esc(s.emoji || "📘")}</span><div style="flex:1;padding:0 12px"><h3>${esc(s.name)}</h3>${s.description ? `<div class="mut">${esc(s.description)}</div>` : ""}</div></div></div>`;
+    if (me.role === "admin") h += `<div class="row" style="margin-bottom:10px"><button class="sec" data-act="editSubject" data-id="${s.id}">تعديل المادة</button><button class="bad" data-act="delSubject" data-id="${s.id}">حذف المادة</button></div>`;
     h += `<div class="chips" id="secs">${SEC.map((x) => `<button class="sec ${secSel === x[0] ? "on" : ""}" data-sec="${x[0]}">${x[1]} ${x[2]}<br>(${by[x[0]].length})</button>`).join("")}</div>`;
     SEC.forEach(([k]) => {
       h += `<div class="spane" data-pane="${k}" ${secSel === k ? "" : "hidden"}>`;
@@ -1051,6 +1055,19 @@
     if (file && file.size) toast("جاري الرفع...");
     await db.addItem({ subject_id: Number(sid), section, title: String(d.get("title")).trim(), body: String(d.get("body") || "").trim(), url }, file && file.size ? file : null, me.id);
   }, "اتضاف");
+  act.addSubject = (f) => run(async () => {
+    const d = new FormData(f), subs = await db.subjects();
+    await db.addSubject({ name: String(d.get("name")).trim(), emoji: String(d.get("emoji") || "").trim() || null, description: String(d.get("description") || "").trim() || null, ord: subs.length + 1 });
+  }, "اتضافت");
+  act.editSubject = (el, id) => run(async () => {
+    const { subject: s } = await db.subjectItems(id);
+    const n = prompt("اسم المادة:", s.name); if (n === null) return;
+    const e = prompt("الرمز (إيموجي):", s.emoji || ""); if (e === null) return;
+    const dsc = prompt("الوصف:", s.description || ""); if (dsc === null) return;
+    if (!n.trim()) throw new Error("الاسم مطلوب");
+    await db.update("subjects", Number(id), { name: n.trim().slice(0, 120), emoji: e.trim().slice(0, 4) || null, description: dsc.trim().slice(0, 500) || null });
+  }, "اتحفظ");
+  act.delSubject = (el, id) => confirm("تحذف المادة وكل محتواها نهائيًا؟") && run(async () => { await db.del("subjects", Number(id)); go("materials"); });
   act.delItem = (el, id) => confirm("تحذف العنصر؟") && run(() => db.del("subject_items", Number(id)));
 
   async function viewMaterials() {
