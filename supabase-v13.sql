@@ -39,3 +39,10 @@ begin
 end $$;
 revoke execute on function public.set_my_group(text,text) from public, anon;
 grant execute on function public.set_my_group(text,text) to authenticated;
+-- final step: no default target, every item must choose
+do $$ declare t text; begin
+  foreach t in array array['courses','subjects','subject_items','announcements','tasks','decks','glossary','checklists','cases','links','polls','rotations','study_sessions','summaries','quizzes','lectures','materials','topics'] loop
+    execute format('alter table public.%I alter column targets drop default', t);
+    execute format('alter table public.%I alter column targets set not null', t);
+  end loop;
+end $$;
