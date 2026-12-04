@@ -42,6 +42,11 @@
   const SECS = [["material", "📄", "المادة العلمية", "اسم الملف / المحاضرة", "وصف (اختياري)"], ["summary", "📝", "ملخصات", "عنوان الملخص", "نص الملخص"], ["question", "❓", "أسئلة", "السؤال", "الإجابة / الشرح"]];
   const GROUPS = [["📢 الأساسي", ["announcements", "tasks", "materials", "links"]], ["📚 الدراسة", ["courses", "lectures", "topics", "glossary", "checklists", "cases", "rotations"]], ["🧠 اختبارات وحفظ", ["quizzes", "questions", "decks", "cards", "polls"]], ["✅ مراجعة", ["summaries", "study_sessions", "qa", "issues"]]];
 
+  const GL = ["A", "B", "C", "D"];
+  const SECMAP = { A: ["A1", "A2", "A3"], B: ["B1", "B2"], C: ["C1", "C2", "C3"], D: ["D1", "D2"] };
+  const TARGETED = ["courses", "subjects", "subject_items", "announcements", "tasks", "decks", "glossary", "checklists", "cases", "links", "polls", "rotations", "study_sessions", "summaries", "quizzes", "lectures", "materials", "topics"];
+  TARGETED.forEach((k) => { if (T[k]) T[k].f.push(["targets", "الجروبات المستهدفة", "tg", 1]); });
+  const tgPills = (t) => (t && t.length ? (t.length === 4 ? '<span class="pill y">كل الجروبات</span>' : t.map((x) => `<span class="pill w">${esc(x)}</span>`).join(" ")) : '<span class="pill n">بدون جروب</span>');
   let uid = null, tab = "home", cur = null, idleT = null;
   const FK = {};
 
@@ -135,17 +140,24 @@
   let UF = "all", UQ = "";
   async function vUsers(m) {
     const us = await rpc("owner_users");
-    const fl = us.filter((u) => (UF === "all" || (UF === "pending" && !u.approved) || (UF === "co" && u.role === "comanager") || (UF === "ban" && u.banned)) && (!UQ || (u.name + " " + (u.phone || "")).toLowerCase().includes(UQ.toLowerCase())));
-    m.innerHTML = `<div class="tabs">${[["all", "الكل"], ["pending", "بانتظار الموافقة"], ["co", "مساعدين"], ["ban", "موقوفين"]].map((x) => `<button class="${UF === x[0] ? "" : "sec"} sm" data-a="uf" data-v="${x[0]}">${x[1]}</button>`).join("")}</div>
+    const gm = {}; must(await sb.from("profiles").select("id,grp_code,section").limit(5000)).forEach((x) => (gm[x.id] = x));
+    us.forEach((u) => { const g = gm[u.id] || {}; u.grp_code = g.grp_code || null; u.section = g.section || null; });
+    const nog = us.filter((u) => u.role === "student" && !u.grp_code).length;
+    const fl = us.filter((u) => (UF === "all" || (UF === "nog" && u.role === "student" && !u.grp_code) || (UF.length === 2 && UF[0] === "g" && u.grp_code === UF[1]) || (UF === "pending" && !u.approved) || (UF === "co" && u.role === "comanager") || (UF === "ban" && u.banned)) && (!UQ || (u.name + " " + (u.phone || "")).toLowerCase().includes(UQ.toLowerCase())));
+    m.innerHTML = `<div class="tabs">${[["all", "الكل"], ["nog", "بدون مجموعة (" + nog + ")"], ["gA", "A"], ["gB", "B"], ["gC", "C"], ["gD", "D"], ["pending", "بانتظار الموافقة"], ["co", "مساعدين"], ["ban", "موقوفين"]].map((x) => `<button class="${UF === x[0] ? "" : "sec"} sm" data-a="uf" data-v="${x[0]}">${x[1]}</button>`).join("")}</div>
       <input id="uq" placeholder="بحث بالاسم أو الرقم" value="${esc(UQ)}">
+      <div class="card"><b>تغيير مجموعة المحدّدين (علّم "تحديد" على الطلبة)</b><div class="row"><button class="sec sm" data-a="selall">تحديد كل المعروضين</button><select id="bgg"><option value="">مجموعة</option>${GL.map((g) => `<option>${g}</option>`).join("")}</select><select id="bgs"><option value="">سكشن (اختياري)</option></select><button class="sm" data-a="bulkgrp">طبّق</button></div></div>
       ${fl.map((u) => `<div class="card"><div class="row"><div><b>${esc(u.name)}</b> ${u.role === "admin" ? '<span class="pill y">المالك</span>' : u.role === "comanager" ? '<span class="pill w">مساعد</span>' : ""}${!u.approved ? '<span class="pill n">بانتظار</span>' : ""}${u.banned ? '<span class="pill n">موقوف</span>' : ""}
-        <div class="mut">${esc(u.phone || "")} · ${esc(u.year || "-")} ${esc(u.grp || "")} · آخر دخول ${fdt(u.last_sign_in_at)}</div></div></div>
+        <div class="mut">${esc(u.phone || "")} · ${esc(u.year || "-")} · آخر دخول ${fdt(u.last_sign_in_at)}</div>${u.role === "student" ? `<div>${u.grp_code ? `<span class="pill y">مجموعة ${esc(u.grp_code)}</span> <span class="pill w">${esc(u.section || "بدون سكشن")}</span>` : '<span class="pill n">بدون مجموعة</span>'}</div>` : ""}</div></div>
+        ${u.role === "student" ? `<div class="row" style="margin-top:6px" data-uid="${esc(u.id)}"><label style="display:flex;gap:4px;align-items:center"><input type="checkbox" class="usel" value="${esc(u.id)}" style="width:auto"> تحديد</label><select class="ug"><option value="">مجموعة</option>${GL.map((g) => `<option ${u.grp_code === g ? "selected" : ""}>${g}</option>`).join("")}</select><select class="us"><option value="">سكشن</option>${(SECMAP[u.grp_code] || []).map((x) => `<option ${u.section === x ? "selected" : ""}>${x}</option>`).join("")}</select><button class="sm" data-a="usave">حفظ</button></div>` : ""}
         ${u.role === "admin" ? "" : `<div class="row" style="margin-top:8px">${!u.approved ? `<button class="ok sm" data-a="ap" data-id="${esc(u.id)}" data-v="1">موافقة</button>` : ""}
         <button class="sec sm" data-a="role" data-id="${esc(u.id)}" data-v="${u.role === "comanager" ? "student" : "comanager"}">${u.role === "comanager" ? "رجّعه طالب" : "اجعله مساعد"}</button>
         <button class="sec sm" data-a="ban" data-id="${esc(u.id)}" data-v="${u.banned ? "0" : "1"}">${u.banned ? "تفعيل" : "إيقاف"}</button>
         <button class="sec sm" data-a="pw" data-id="${esc(u.id)}">كلمة سر جديدة</button>
         <button class="bad sm" data-a="del" data-id="${esc(u.id)}" data-n="${esc(u.name)}">حذف</button></div>`}</div>`).join("") || '<div class="mut">مفيش نتائج</div>'}
       <div class="mut">${fl.length} من ${us.length}</div>`;
+    const bg = document.getElementById("bgg"); bg.onchange = () => { document.getElementById("bgs").innerHTML = '<option value="">سكشن (اختياري)</option>' + (SECMAP[bg.value] || []).map((x) => `<option>${x}</option>`).join(""); };
+    m.querySelectorAll("select.ug").forEach((g) => (g.onchange = () => { const sc = g.parentElement.querySelector("select.us"); sc.innerHTML = '<option value="">سكشن</option>' + (SECMAP[g.value] || []).map((x) => `<option>${x}</option>`).join(""); }));
     const q = document.getElementById("uq"); q.oninput = () => { UQ = q.value; clearTimeout(q._t); q._t = setTimeout(() => vUsers(m), 300); };
   }
 
@@ -188,9 +200,11 @@
     const fl = rows.filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q));
     m.innerHTML = `<div class="row"><button class="sec sm" data-a="back">‹ رجوع</button><b>${d.n}</b>${d.noadd ? "<span></span>" : `<button class="sm" data-a="add">+ إضافة</button>`}</div>
       <input id="cq" placeholder="بحث" value="${esc(cur.q || "")}">
+      ${TARGETED.includes(k) ? `<div class="card"><b>تغيير الجروبات للمحدد (بعد ما تعلّم "تحديد")</b><div class="row">${GL.map((g) => `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" class="bg" value="${g}" style="width:auto"> ${g}</label>`).join("")}<button class="sm" data-a="bulktg">طبّق</button></div></div>` : ""}
       ${fl.map((r) => `<div class="card"><div style="white-space:pre-wrap;word-break:break-word"><b>${esc(String(r[d.t] == null ? "" : (Array.isArray(r[d.t]) ? r[d.t].join(", ") : r[d.t])).slice(0, 140))}</b></div>
-        <div class="mut">${d.f.filter((f) => f[0] !== d.t && r[f[0]] != null && r[f[0]] !== "" && !["area", "lines"].includes(f[2].split(":")[0])).slice(0, 3).map((f) => esc(f[1]) + ": " + esc(f[2] === "dt" ? fdt(r[f[0]]) : r[f[0]])).join(" · ")}</div>
-        <div class="row" style="margin-top:6px">${d.review === "approved" ? `<button class="${r.approved ? "sec" : "ok"} sm" data-a="rv" data-id="${r.id}" data-v="${r.approved ? 0 : 1}">${r.approved ? "إلغاء الاعتماد" : "اعتماد"}</button>` : ""}${d.review === "status" ? `<button class="${r.status === "done" ? "sec" : "ok"} sm" data-a="rv" data-id="${r.id}" data-v="${r.status === "done" ? "open" : "done"}">${r.status === "done" ? "إعادة فتح" : "تم الحل"}</button>` : ""}
+        <div class="mut">${d.f.filter((f) => f[0] !== d.t && r[f[0]] != null && r[f[0]] !== "" && !["area", "lines", "tg"].includes(f[2].split(":")[0])).slice(0, 3).map((f) => esc(f[1]) + ": " + esc(f[2] === "dt" ? fdt(r[f[0]]) : r[f[0]])).join(" · ")}</div>
+        ${TARGETED.includes(k) ? `<div style="margin-top:4px">${tgPills(r.targets)}</div>` : ""}
+        <div class="row" style="margin-top:6px">${TARGETED.includes(k) ? `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" class="rsel" value="${r.id}" style="width:auto"> تحديد</label>` : ""}${d.review === "approved" ? `<button class="${r.approved ? "sec" : "ok"} sm" data-a="rv" data-id="${r.id}" data-v="${r.approved ? 0 : 1}">${r.approved ? "إلغاء الاعتماد" : "اعتماد"}</button>` : ""}${d.review === "status" ? `<button class="${r.status === "done" ? "sec" : "ok"} sm" data-a="rv" data-id="${r.id}" data-v="${r.status === "done" ? "open" : "done"}">${r.status === "done" ? "إعادة فتح" : "تم الحل"}</button>` : ""}
         <button class="sec sm" data-a="edit" data-id="${r.id}">تعديل</button><button class="bad sm" data-a="rm" data-id="${r.id}">حذف</button></div></div>`).join("") || '<div class="mut">فاضي</div>'}
       <div class="mut">${fl.length} نتيجة (أحدث 300)</div>`;
     const qi = document.getElementById("cq"); qi.oninput = () => { cur.q = qi.value; clearTimeout(qi._t); qi._t = setTimeout(() => vContent(m), 300); };
@@ -214,6 +228,7 @@
       else if (tp === "area") h += `<textarea name="${c}" ${req ? "required" : ""}>${esc(v)}</textarea>`;
       else if (tp === "lines") h += `<textarea name="${c}" ${req ? "required" : ""}>${esc(Array.isArray(v) ? v.join("\n") : "")}</textarea>`;
       else if (tp === "num") h += `<input name="${c}" type="number" value="${esc(v)}" ${req ? "required" : ""}>`;
+      else if (tp === "tg") { const cv = Array.isArray(v) ? v : cur.row ? [] : GL; h += `<div class="row">${GL.map((g) => `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" name="tg" value="${g}" ${cv.includes(g) ? "checked" : ""} style="width:auto"> ${g}</label>`).join("")}</div>`; }
       else if (tp === "bool") h += `<select name="${c}"><option value="0" ${!v ? "selected" : ""}>لا</option><option value="1" ${v ? "selected" : ""}>أيوه</option></select>`;
       else if (tp === "dt") h += `<input name="${c}" type="datetime-local" value="${esc(toLocalDT(v))}" ${req ? "required" : ""}>`;
       else if (tp === "date") h += `<input name="${c}" type="date" value="${esc(v)}">`;
@@ -229,7 +244,8 @@
     const d = T[cur.t], fd = new FormData(form), row = {};
     for (const f of d.f) {
       const [c, , ty] = f, tp = ty.split(":")[0]; let v = fd.get(c);
-      if (tp === "bool") v = v === "1";
+      if (tp === "tg") { v = fd.getAll("tg"); if (!v.length) return toast("اختار جروب واحد على الأقل"); }
+      else if (tp === "bool") v = v === "1";
       else if (tp === "num" || tp === "selv") v = v === "" || v == null ? null : Number(v);
       else if (tp === "fk") v = Number(v);
       else if (tp === "dt") v = v ? cairoToISO(v) : null;
@@ -293,6 +309,10 @@
     sbiedit: (el) => { const row = ITS.find((x) => String(x.id) === el.dataset.id); go("subj", { t: "subject_items", f: 1, row, ret: { tab: "subj", p: { sid: cur.sid, sec: cur.sec } } }); },
     sbidel: async (el) => { if (!confirm("متأكد من الحذف؟")) return; must(await sb.from("subject_items").delete().eq("id", el.dataset.id)); toast("اتحذف"); go("subj", { sid: cur.sid, sec: cur.sec }); },
     tbl: (el) => go("content", { t: el.dataset.v }),
+    usave: async (el) => { const row = el.closest("[data-uid]"), g = row.querySelector(".ug").value || null, sc = row.querySelector(".us").value || null; if (!g) return toast("اختار المجموعة"); must(await sb.from("profiles").update({ grp_code: g, section: sc }).eq("id", row.dataset.uid)); toast("اتحفظ ✅"); go("users"); },
+    selall: () => document.querySelectorAll(".usel").forEach((c) => (c.checked = true)),
+    bulkgrp: async () => { const ids = [...document.querySelectorAll(".usel:checked")].map((c) => c.value); const g = document.getElementById("bgg").value, sc = document.getElementById("bgs").value || null; if (!ids.length) return toast("علّم على طلبة الأول"); if (!g) return toast("اختار المجموعة"); if (!confirm("تغيير مجموعة " + ids.length + " طالب لـ " + g + "؟")) return; must(await sb.from("profiles").update({ grp_code: g, section: sc }).in("id", ids).eq("role", "student")); toast("اتغيّر ✅"); go("users"); },
+    bulktg: async () => { const ids = [...document.querySelectorAll(".rsel:checked")].map((c) => Number(c.value)), t = [...document.querySelectorAll(".bg:checked")].map((c) => c.value); if (!ids.length) return toast("علّم على عناصر الأول"); if (!t.length) return toast("اختار جروب واحد على الأقل"); if (!confirm("تغيير جروبات " + ids.length + " عنصر؟")) return; must(await sb.from(cur.t).update({ targets: t }).in("id", ids)); toast("اتغيّر ✅"); go("content", { t: cur.t }); },
     back: () => go("content"),
     back2: () => (cur.ret ? go(cur.ret.tab, cur.ret.p) : go("content", { t: cur.t })),
     add: () => go("content", { t: cur.t, f: 1 }),
