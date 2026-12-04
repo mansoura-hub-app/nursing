@@ -51,10 +51,12 @@
         const p = await sb.from("profiles").select("*").eq("id", data.session.user.id).single();
         return p.data || null;
       },
-      async signUp(name, phone, pw, code) {
+      async setGroup(g, sc) { must(await sb.rpc("set_my_group", { p_grp: g, p_section: sc })); },
+      async signUp(name, phone, pw, code, g, sc) {
         const r = await sb.auth.signUp({ email: emailOf(phone), password: pw, options: { data: { name, phone, code: code || "" } } });
         if (r.error) throw new Error(r.error.message);
         if (!r.data.session) { const s = await sb.auth.signInWithPassword({ email: emailOf(phone), password: pw }); if (s.error) throw new Error(s.error.message); }
+        if (g && sc) { try { must(await sb.rpc("set_my_group", { p_grp: g, p_section: sc })); } catch (e) {} }
       },
       async signIn(phone, pw) { const r = await sb.auth.signInWithPassword({ email: emailOf(phone), password: pw }); if (r.error) throw new Error("الرقم أو كلمة السر غلط"); },
       signOut: () => sb.auth.signOut(),
@@ -242,7 +244,8 @@
     db = {
       async me() { return S.profiles.find((p) => p.id === S.cur) || null; },
       async settings() { return {}; },
-      async signUp(name, phone) { const p = { id: crypto.randomUUID(), name, phone, role: "student" }; S.profiles.push(p); S.cur = p.id; save(); },
+      async setGroup(g, sc) { const p = S.profiles.find((x) => x.id === S.cur); p.grp_code = g; p.section = sc; save(); },
+      async signUp(name, phone, pw, code, g, sc) { const p = { id: crypto.randomUUID(), name, phone, role: "student", grp_code: g || null, section: sc || null }; S.profiles.push(p); S.cur = p.id; save(); },
       async signIn(phone) { const p = S.profiles.find((x) => x.phone === phone); if (!p) throw new Error("الرقم أو كلمة السر غلط"); S.cur = p.id; save(); },
       async signOut() { S.cur = null; save(); },
       async materials() { return [...S.materials].reverse(); },
@@ -308,9 +311,11 @@
         ${mode === "up" && SET.signup_mode === "closed" ? '<div class="card mut">التسجيل مقفول دلوقتي. كلّم مدير التطبيق.</div>' : ""}
         <label>رقم الموبايل</label><input name="phone" required inputmode="numeric" autocomplete="tel" placeholder="01xxxxxxxxx">
         <label>كلمة السر (٦ حروف أو أرقام على الأقل)</label><input name="pw" type="password" required minlength="6" autocomplete="${mode === "up" ? "new-password" : "current-password"}">
+        ${mode === "up" ? grpFields("", "") : ""}
         ${mode === "up" && SET.signup_mode === "code" ? '<label>كود الدفعة</label><input name="code" required maxlength="40" autocomplete="off">' : ""}
         <button class="full" type="submit">${mode === "up" ? "إنشاء الحساب" : "دخول"}</button>
       </form></div>`;
+    if (mode === "up") bindGrp(document.getElementById("f"));
     document.getElementById("t-in").onclick = () => renderAuth("in");
     document.getElementById("t-up").onclick = () => renderAuth("up");
     document.getElementById("f").onsubmit = async (e) => {
@@ -318,7 +323,7 @@
       const f = new FormData(e.target);
       const phone = String(f.get("phone")).trim();
       try {
-        if (mode === "up") await db.signUp(String(f.get("name")).trim(), phone, String(f.get("pw")), String(f.get("code") || "").trim());
+        if (mode === "up") await db.signUp(String(f.get("name")).trim(), phone, String(f.get("pw")), String(f.get("code") || "").trim(), f.get("grp_code"), f.get("section"));
         else await db.signIn(phone, String(f.get("pw")));
         await boot();
       } catch (err) { toast(err.message.includes("already") ? "الرقم ده مسجل قبل كده" : /database error/i.test(err.message) ? "التسجيل مقفول دلوقتي أو الكود غلط" : err.message); }
@@ -337,6 +342,15 @@
   const NAVT = ["home", "tasks", "materials", "dash", "me"];
   const TITLES = { subject: "المادة", oldmats: "ملفات قديمة", sums: "ملخصات الطلبة", ses: "مجموعات المذاكرة", links: "روابط مهمة", polls: "تصويت", qa: "أسئلة وأجوبة", report: "بلاغ أو اقتراح", gloss: "قاموس المصطلحات", skills: "قوايم المهارات", rot: "جدول التدريب", tlog: "ساعات التدريب", prep: "جهّز للتدريب", cases: "حالات تعليمية", decks: "كروت الحفظ", deck: "مراجعة", mock: "امتحان تجريبي", focus: "مؤقت التركيز", progress: "تقدمي", ann: "الإعلانات", mistakes: "بنك الأخطاء", schedule: "جدول المحاضرات", courses: "المقررات والامتحانات", course: "المقرر", quizzes: "الكويزات", quiz: "كويز", ai: "أدوات الذكاء الاصطناعي", team: "الفريق" };
 
+  const GROUPS = { A: ["A1", "A2", "A3"], B: ["B1", "B2"], C: ["C1", "C2", "C3"], D: ["D1", "D2"] };
+  const grpFields = (g, sc) => `<label>المجموعة</label><select name="grp_code" required><option value="">اختار مجموعتك</option>${Object.keys(GROUPS).map((k) => `<option value="${k}" ${g === k ? "selected" : ""}>مجموعة ${k}</option>`).join("")}</select><label>السكشن</label><select name="section" required>${g && GROUPS[g] ? GROUPS[g].map((x) => `<option ${sc === x ? "selected" : ""}>${x}</option>`).join("") : '<option value="">اختار المجموعة الأول</option>'}</select>`;
+  const bindGrp = (form) => { const g = form.querySelector("[name=grp_code]"), sc = form.querySelector("[name=section]"); g.onchange = () => { sc.innerHTML = GROUPS[g.value] ? '<option value="">اختار السكشن</option>' + GROUPS[g.value].map((x) => `<option>${x}</option>`).join("") : '<option value="">اختار المجموعة الأول</option>'; }; };
+  function renderGroupPick() {
+    $app.innerHTML = `<div class="auth"><h1>${esc(C.APP_NAME)}</h1><form id="gf" class="card"><b>اختار مجموعتك والسكشن</b><div class="mut" style="margin:6px 0">لازم تختار عشان تظهرلك الجداول والامتحانات والإشعارات بتاعتك. تقدر تغيرها بعدين من حسابي.</div>${grpFields("", "")}<button class="full" type="submit">حفظ</button></form><button class="full sec" id="lo">تسجيل خروج</button></div>`;
+    bindGrp(document.getElementById("gf"));
+    document.getElementById("lo").onclick = async () => { await db.signOut(); me = null; render(); };
+    document.getElementById("gf").onsubmit = async (e) => { e.preventDefault(); const d = new FormData(e.target); try { await db.setGroup(d.get("grp_code"), d.get("section")); me = await db.me(); render(); } catch (er) { toast("ما اتحفظش، جرّب تاني"); } };
+  }
   function renderPending() {
     $app.innerHTML = `<div class="auth"><h1>${esc(C.APP_NAME)}</h1><div class="card"><b>حسابك اتسجّل ✅</b><div class="mut" style="margin-top:6px">بانتظار موافقة مدير التطبيق. أول ما يوافق هتقدر تدخل على كل حاجة. جرّب تفتح تاني بعد شوية.</div></div><button class="full" id="rf">تحديث</button><button class="full sec" id="lo" style="margin-top:8px">خروج</button></div>`;
     document.getElementById("rf").onclick = () => boot();
@@ -352,6 +366,7 @@
     if (!me) return renderAuth("in");
     if (me.approved === false && me.role === "student") return renderPending();
     if (SET.maintenance === "on" && !isStaff()) return renderMaint();
+    if (me.role === "student" && !me.grp_code) return renderGroupPick();
     const I = ICONS;
     const tabs = [["home", I.home, "الرئيسية"], ["tasks", I.tasks, "المهام"], ["materials", I.book, "المواد"]];
     if (isStaff()) tabs.push(["dash", I.chart, "المتابعة"]);
@@ -989,6 +1004,7 @@
   act.delQuiz = (el, id) => confirm("تحذف الكويز؟") && run(async () => { await db.del("quizzes", id); go("quizzes"); });
 
   function bind() {
+    document.querySelectorAll("form[data-act=saveGroup]").forEach(bindGrp);
     document.querySelectorAll("[data-act]").forEach((el) => {
       const h = act[el.dataset.act];
       if (!h) return;
@@ -1214,12 +1230,14 @@
   async function viewMe() {
     return `<div class="card"><h3>${esc(me.name)}</h3><div class="mut">${esc(me.phone || "")} · ${esc(roleName[me.role])}</div></div>
       ${await notifCard()}
+      ${me.role === "student" ? `<form class="card" data-act="saveGroup"><b>مجموعتي</b>${grpFields(me.grp_code, me.section)}<button class="full" type="submit">حفظ</button></form>` : ""}
       <form class="card" data-act="saveCohort"><b>فرقتي</b><select name="year"><option value="">اختار الفرقة</option>${YEARS.map((y) => `<option ${me.year === y ? "selected" : ""}>${y}</option>`).join("")}</select>
       <input name="grp" placeholder="المجموعة / السكشن (اختياري)" value="${esc(me.grp || "")}"><div class="mut">لما تختار فرقتك بتشوف مواد ومواعيد فرقتك بس.</div><button class="full">حفظ</button></form>
       <button class="full sec" data-act="shareApp">مشاركة التطبيق مع زمايلك</button>
       <button class="full sec" data-act="out">تسجيل خروج</button>
       ${DEMO ? `<div class="card" style="margin-top:14px"><b>معاينة الأدوار (تجريبي)</b><div class="mut">اضغط عشان تدخل كأي حساب</div>${(await db.profiles()).map((p) => `<button class="sec full" data-act="demo" data-id="${esc(p.id)}">${esc(p.name)} (${roleName[p.role]})</button>`).join("")}</div>` : ""}`;
   }
+  act.saveGroup = (f) => run(async () => { const d = new FormData(f); await db.setGroup(d.get("grp_code"), d.get("section")); me = await db.me(); }, "اتحفظت مجموعتك");
   act.saveCohort = (f) => run(async () => { const d = new FormData(f); await db.setProfile(me.id, { year: d.get("year") || null, grp: d.get("grp").trim() || null }); me = await db.me(); }, "اتحفظ");
   act.out = () => run(async () => { await db.signOut(); me = null; });
   act.demo = (el, id) => window.__demoLogin(id);
