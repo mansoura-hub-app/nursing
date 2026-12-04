@@ -41,3 +41,8 @@ create extension if not exists pg_net with schema extensions;
 create extension if not exists pg_cron;
 select cron.unschedule('exam-push') where exists (select 1 from cron.job where jobname = 'exam-push');
 select cron.schedule('exam-push', '*/10 * * * *', $cron$ select net.http_post(url := 'https://jvoiwfhhelblkclfzbne.supabase.co/functions/v1/exam-push', headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', (select value from public.push_keys where name = 'cron_secret')), body := '{"mode":"cron"}'::jsonb, timeout_milliseconds := 25000) $cron$);
+
+-- service_role (used only by the exam-push function) needs explicit grants
+grant select, insert, update, delete on public.push_keys, public.push_sent to service_role;
+grant select, delete on public.push_subs to service_role;
+grant select on public.courses, public.profiles to service_role;
