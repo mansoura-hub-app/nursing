@@ -49,8 +49,7 @@
       },
       async signIn(phone, pw) { const r = await sb.auth.signInWithPassword({ email: emailOf(phone), password: pw }); if (r.error) throw new Error("الرقم أو كلمة السر غلط"); },
       signOut: () => sb.auth.signOut(),
-      async materials() {
-        const rows = must(await sb.from("materials").select("*").order("created_at", { ascending: false }).limit(1000));
+      async signRows(rows) {
         // الملفات في مخزن خاص: بنطلّع لينك مؤقت (ساعة) للطالب المسجّل بس
         const re = /\/storage\/v1\/object\/(?:public|sign)\/materials\/([^?]+)/;
         const idx = [], paths = [];
@@ -61,6 +60,38 @@
         }
         return rows;
       },
+      async materials() {
+        const rows = must(await sb.from("materials").select("*").order("created_at", { ascending: false }).limit(1000));
+        return this.signRows(rows);
+      },
+      async subjects() {
+        const [subs, items] = await Promise.all([
+          sb.from("subjects").select("*").order("ord").order("id").limit(200),
+          sb.from("subject_items").select("subject_id,section").limit(10000),
+        ]);
+        const cnt = {};
+        must(items).forEach((x) => { const c = (cnt[x.subject_id] = cnt[x.subject_id] || { material: 0, summary: 0, question: 0 }); c[x.section]++; });
+        return must(subs).map((x) => ({ ...x, counts: cnt[x.id] || { material: 0, summary: 0, question: 0 } }));
+      },
+      async subjectItems(sid) {
+        const [s, rows] = await Promise.all([
+          sb.from("subjects").select("*").eq("id", sid).maybeSingle(),
+          sb.from("subject_items").select("*").eq("subject_id", sid).order("ord").order("id").limit(2000),
+        ]);
+        return { subject: must(s), items: await this.signRows(must(rows)) };
+      },
+      async addItem(it, file, uid) {
+        let url = it.url || null;
+        if (file) {
+          const ext = (file.name.split(".").pop() || "bin").replace(/[^a-z0-9]/gi, "");
+          const path = crypto.randomUUID() + "." + ext;
+          const up = await sb.storage.from("materials").upload(path, file, { contentType: file.type || undefined });
+          if (up.error) throw new Error(up.error.message);
+          url = sb.storage.from("materials").getPublicUrl(path).data.publicUrl;
+        }
+        must(await sb.from("subject_items").insert({ subject_id: it.subject_id, section: it.section, title: it.title, body: it.body || null, url, created_by: uid }));
+      },
+      async oldCount() { const r = await sb.from("materials").select("id", { count: "exact", head: true }); return r.count || 0; },
       async addMaterial(m, file, uid) {
         let url = m.url || null;
         if (file) {
@@ -99,7 +130,7 @@
       async rpc(fn, args) { return must(await sb.rpc(fn, args)); },
     };
     // نسخة محفوظة للقراءة بدون إنترنت (بتتمسح عند الخروج)
-    ["materials", "tasks", "completions", "list"].forEach((n) => {
+    ["materials", "subjects", "subjectItems", "tasks", "completions", "list"].forEach((n) => {
       const orig = db[n].bind(db);
       db[n] = async (...a) => {
         const key = "nc:" + n + JSON.stringify(a);
@@ -110,7 +141,7 @@
     const so = db.signOut; db.signOut = async () => { Object.keys(localStorage).filter((k) => k.startsWith("nc:") || k.startsWith("fav") || k.startsWith("recent")).forEach((k) => localStorage.removeItem(k)); return so(); };
   } else {
     // وضع تجريبي: بيانات على الجهاز بس، لمعاينة الشكل
-    const K = "hub-demo-v4";
+    const K = "hub-demo-v5";
     const iso = (n) => new Date(Date.now() + n * 864e5).toISOString();
     const seed = {
       cur: null,
@@ -120,6 +151,23 @@
         { id: "c", name: "منى محمود", phone: "01222222222", role: "student" },
         { id: "d", name: "يوسف سامي", phone: "01555555555", role: "comanager" },
         { id: "e", name: "سارة خالد", phone: "01012345678", role: "student" },
+      ],
+      subjects: [
+        { id: 1, name: "تشريح", emoji: "🫀", description: "الجهاز الدوري والتنفسي", ord: 1 },
+        { id: 2, name: "فسيولوجي", emoji: "🧠", description: "", ord: 2 },
+        { id: 3, name: "أساسيات التمريض", emoji: "🩺", description: "المهارات الأساسية", ord: 3 },
+        { id: 4, name: "باثولوجي", emoji: "🔬", description: "", ord: 4 },
+        { id: 5, name: "فارماكولوجي", emoji: "💊", description: "", ord: 5 },
+        { id: 6, name: "ميكروبيولوجي", emoji: "🦠", description: "", ord: 6 },
+        { id: 7, name: "تمريض الباطنة", emoji: "🏥", description: "", ord: 7 },
+      ],
+      subject_items: [
+        { id: 1, subject_id: 1, section: "material", title: "محاضرة 1: مقدمة في التشريح", body: "الدكتور: أحمد", url: "#", ord: 1 },
+        { id: 2, subject_id: 1, section: "material", title: "محاضرة 2: القلب", body: "", url: "#", ord: 2 },
+        { id: 3, subject_id: 1, section: "summary", title: "ملخص الجهاز الدوري", body: "القلب 4 حجرات: أذينان وبطينان.\nالدورة الدموية الكبرى والصغرى.", url: null, ord: 1 },
+        { id: 4, subject_id: 1, section: "question", title: "كم عدد حجرات القلب؟", body: "أربع حجرات: أذين أيمن وأيسر وبطين أيمن وأيسر.", url: null, ord: 1 },
+        { id: 5, subject_id: 1, section: "question", title: "ما هو أكبر شريان في الجسم؟", body: "الأورطي (Aorta).", url: null, ord: 2 },
+        { id: 6, subject_id: 2, section: "material", title: "محاضرة 1: الخلية", body: "", url: "#", ord: 1 },
       ],
       materials: [
         { id: 1, title: "محاضرة 1: مقدمة في التشريح", course: "تشريح", url: "#", created_at: iso(-3) },
@@ -183,6 +231,10 @@
       async materials() { return [...S.materials].reverse(); },
       async addMaterial(m, file) { S.materials.push({ id: nid(S.materials), ...m, url: m.url || "#", title: m.title + (file ? " (" + file.name + ")" : ""), created_at: iso(0) }); save(); },
       async delMaterial(id) { S.materials = S.materials.filter((x) => x.id !== id); save(); },
+      async subjects() { return [...S.subjects].sort((a, b) => a.ord - b.ord).map((x) => { const c = { material: 0, summary: 0, question: 0 }; S.subject_items.filter((i) => i.subject_id === x.id).forEach((i) => c[i.section]++); return { ...x, counts: c }; }); },
+      async subjectItems(sid) { return { subject: S.subjects.find((x) => String(x.id) === String(sid)) || null, items: S.subject_items.filter((i) => String(i.subject_id) === String(sid)).sort((a, b) => a.ord - b.ord) }; },
+      async addItem(it, file) { S.subject_items.push({ id: nid(S.subject_items), ...it, url: it.url || (file ? "#" : null), ord: 99, created_at: iso(0) }); save(); },
+      async oldCount() { return S.materials.length; },
       async tasks() { return [...S.tasks].sort((a, b) => new Date(a.due_at) - new Date(b.due_at)); },
       async addTask(t) { S.tasks.push({ id: nid(S.tasks), ...t }); save(); },
       async delTask(id) { S.tasks = S.tasks.filter((x) => x.id !== id); S.completions = S.completions.filter((c) => c.task_id !== id); save(); },
@@ -263,7 +315,7 @@
   const lsj = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
   const go = (t, p) => { tab = t; param = p == null ? null : p; render(); window.scrollTo(0, 0); };
   const NAVT = ["home", "tasks", "materials", "dash", "me"];
-  const TITLES = { sums: "ملخصات الطلبة", ses: "مجموعات المذاكرة", links: "روابط مهمة", polls: "تصويت", qa: "أسئلة وأجوبة", report: "بلاغ أو اقتراح", gloss: "قاموس المصطلحات", skills: "قوايم المهارات", rot: "جدول التدريب", tlog: "ساعات التدريب", prep: "جهّز للتدريب", cases: "حالات تعليمية", decks: "كروت الحفظ", deck: "مراجعة", mock: "امتحان تجريبي", focus: "مؤقت التركيز", progress: "تقدمي", ann: "الإعلانات", mistakes: "بنك الأخطاء", schedule: "جدول المحاضرات", courses: "المقررات والامتحانات", course: "المقرر", quizzes: "الكويزات", quiz: "كويز", ai: "أدوات الذكاء الاصطناعي", team: "الفريق" };
+  const TITLES = { subject: "المادة", oldmats: "ملفات قديمة", sums: "ملخصات الطلبة", ses: "مجموعات المذاكرة", links: "روابط مهمة", polls: "تصويت", qa: "أسئلة وأجوبة", report: "بلاغ أو اقتراح", gloss: "قاموس المصطلحات", skills: "قوايم المهارات", rot: "جدول التدريب", tlog: "ساعات التدريب", prep: "جهّز للتدريب", cases: "حالات تعليمية", decks: "كروت الحفظ", deck: "مراجعة", mock: "امتحان تجريبي", focus: "مؤقت التركيز", progress: "تقدمي", ann: "الإعلانات", mistakes: "بنك الأخطاء", schedule: "جدول المحاضرات", courses: "المقررات والامتحانات", course: "المقرر", quizzes: "الكويزات", quiz: "كويز", ai: "أدوات الذكاء الاصطناعي", team: "الفريق" };
 
   function renderPending() {
     $app.innerHTML = `<div class="auth"><h1>${esc(C.APP_NAME)}</h1><div class="card"><b>حسابك اتسجّل ✅</b><div class="mut" style="margin-top:6px">بانتظار موافقة مدير التطبيق. أول ما يوافق هتقدر تدخل على كل حاجة. جرّب تفتح تاني بعد شوية.</div></div><button class="full" id="rf">تحديث</button><button class="full sec" id="lo" style="margin-top:8px">خروج</button></div>`;
@@ -284,24 +336,24 @@
     const tabs = [["home", I.home, "الرئيسية"], ["tasks", I.tasks, "المهام"], ["materials", I.book, "المواد"]];
     if (isStaff()) tabs.push(["dash", I.chart, "المتابعة"]);
     tabs.push(["me", I.user, "حسابي"]);
-    const known = ["sums", "ses", "links", "polls", "qa", "report", "gloss", "skills", "rot", "tlog", "prep", "cases", "decks", "deck", "mock", "focus", "progress", "mistakes", "ann", "home", "tasks", "materials", "dash", "me", "schedule", "courses", "course", "quizzes", "quiz", "ai", "team"];
+    const known = ["subject", "oldmats", "sums", "ses", "links", "polls", "qa", "report", "gloss", "skills", "rot", "tlog", "prep", "cases", "decks", "deck", "mock", "focus", "progress", "mistakes", "ann", "home", "tasks", "materials", "dash", "me", "schedule", "courses", "course", "quizzes", "quiz", "ai", "team"];
     if (!known.includes(tab) || (tab === "dash" && !isStaff()) || (tab === "team" && me.role !== "admin")) tab = "home";
     const sub = !NAVT.includes(tab);
     const head = tab === "home"
       ? `<img class="logo" src="${window.APP_LOGO || ""}" alt=""><h1>${esc(C.APP_NAME)}</h1>`
-      : sub ? `<button class="backb" data-go="home" aria-label="رجوع">${I.back}</button><h1>${esc(TITLES[tab] || "")}</h1>`
+      : sub ? `<button class="backb" data-go="${tab === "subject" ? "materials" : tab === "oldmats" ? "materials" : "home"}" aria-label="رجوع">${I.back}</button><h1>${esc(TITLES[tab] || "")}</h1>`
       : `<h1>${esc(C.APP_NAME)}</h1>`;
     $app.innerHTML = `<header>${head}<span class="badge">${esc(roleName[me.role])}</span></header>
       <main id="main"><div class="empty">...</div></main>
-      <nav><div>${tabs.map((t) => `<button data-t="${t[0]}" class="${t[0] === tab || (sub && t[0] === "home") ? "on" : ""}"><span class="ic">${t[1]}</span>${t[2]}</button>`).join("")}</div></nav>`;
+      <nav><div>${tabs.map((t) => `<button data-t="${t[0]}" class="${t[0] === tab || (sub && t[0] === (tab === "subject" || tab === "oldmats" ? "materials" : "home")) ? "on" : ""}"><span class="ic">${t[1]}</span>${t[2]}</button>`).join("")}</div></nav>`;
     $app.querySelectorAll("nav button").forEach((b) => (b.onclick = () => go(b.dataset.t)));
     $app.querySelectorAll("header [data-go]").forEach((b) => (b.onclick = () => go(b.dataset.go)));
     try {
       try { COURSES = await db.list("courses"); } catch (e) { COURSES = []; }
-      const v = { sums: viewSummaries, ses: viewSessions, links: viewLinks, polls: viewPolls, qa: viewQa, report: viewReport, gloss: viewGlossary, skills: viewChecklists, rot: viewRotations, tlog: viewTlog, prep: viewPrep, cases: viewCases, decks: viewDecks, deck: viewDeck, mock: viewMock, focus: viewFocus, progress: viewProgress, ann: viewAnn, home: viewHome, tasks: viewTasks, materials: viewMaterials, dash: viewDash, team: viewTeam, me: viewMe, schedule: viewSchedule, courses: viewCourses, course: viewCourse, quizzes: viewQuizzes, quiz: viewQuiz, mistakes: () => { param = "mistakes"; return viewQuiz(); }, ai: viewAI }[tab];
+      const v = { sums: viewSummaries, ses: viewSessions, links: viewLinks, polls: viewPolls, qa: viewQa, report: viewReport, gloss: viewGlossary, skills: viewChecklists, rot: viewRotations, tlog: viewTlog, prep: viewPrep, cases: viewCases, decks: viewDecks, deck: viewDeck, mock: viewMock, focus: viewFocus, progress: viewProgress, ann: viewAnn, home: viewHome, tasks: viewTasks, materials: viewSubjects, subject: viewSubject, oldmats: viewMaterials, dash: viewDash, team: viewTeam, me: viewMe, schedule: viewSchedule, courses: viewCourses, course: viewCourse, quizzes: viewQuizzes, quiz: viewQuiz, mistakes: () => { param = "mistakes"; return viewQuiz(); }, ai: viewAI }[tab];
       document.getElementById("main").innerHTML = await v();
       bind();
-      if (tab === "materials") bindMaterials();
+      if (tab === "oldmats") bindMaterials(); if (tab === "subject") bindSubject();
       document.querySelectorAll("[data-go2]").forEach((el) => (el.onclick = () => go(el.dataset.go2, el.dataset.p)));
       tick();
       if (window.__offline) { window.__offline = false; toast("مفيش إنترنت: بتشوف آخر بيانات محفوظة"); }
@@ -371,7 +423,7 @@
       ${ex ? `<div class="card next" data-go2="course" data-p="${ex.id}"><span class="ic">${ICONS.exam}</span><div><div class="mut">أقرب امتحان: ${esc(ex.name)}</div><b data-cd="${ex.exam_at}"></b></div></div>` : ""}
       ${(() => { const seen = Number(localStorage.getItem("annseen") || 0); const un = anns.filter((a) => new Date(a.created_at) > seen).length; const top = anns.filter((a) => a.pinned)[0] || anns[0];
         return top ? `<div class="card next" data-go2="ann"><span class="ic">${ICONS.bell}</span><div><div class="mut">إعلان${un ? ` · ${un} جديد` : ""}</div><b>${esc(top.title)}</b></div></div>` : ""; })()}
-      ${(() => { const r = lsj("recent", [])[0]; return r ? `<div class="card next" data-go2="materials" style="cursor:pointer"><span class="ic">${ICONS.book}</span><div><div class="mut">كمّل من حيث وقفت</div><b>${esc(r.title)}</b></div></div>` : ""; })()}
+      ${(() => { const r = lsj("recent", [])[0]; return r ? `<div class="card next" data-go2="${r.sid ? "subject" : "oldmats"}" data-p="${esc(r.sid || "")}" style="cursor:pointer"><span class="ic">${ICONS.book}</span><div><div class="mut">كمّل من حيث وقفت</div><b>${esc(r.title)}</b></div></div>` : ""; })()}
       ${SET.banner ? `<div class="card next"><span class="ic">${ICONS.bell}</span><div><b>${esc(SET.banner)}</b></div></div>` : ""}
       ${alerts.length ? `<div class="card"><b>تنبيهات</b>${alerts.slice(0, 5).map((a) => `<div class="alert ${a[0]}" data-go2="${a[2]}">${esc(a[1])}</div>`).join("")}</div>` : ""}
       <div class="grid">${boxes.map((b) => `<button class="box" data-go2="${b[0]}"><span class="ic">${b[1]}</span><span>${b[2]}</span>${b[3] ? `<small>${b[3]}</small>` : ""}</button>`).join("")}</div>`;
@@ -947,6 +999,59 @@
     await db.addTask({ title: d.get("title").trim(), course: d.get("course").trim(), details: d.get("details").trim(), due_at: due ? new Date(due + "T23:59:00").toISOString() : null }, me.id);
   }, "اتنشرت");
   act.delTask = (el, id) => confirm("تحذف المهمة؟") && run(() => db.delTask(isNaN(id) ? id : Number(id)));
+
+  async function viewSubjects() {
+    const [subs, old] = await Promise.all([db.subjects(), db.oldCount()]);
+    let h = "";
+    if (!subs.length) h += `<div class="empty">لسه مفيش مواد. هتظهر هنا أول ما تتضاف.</div>`;
+    else h += `<div class="grid">${subs.map((x) => { const n = x.counts.material + x.counts.summary + x.counts.question; return `<button class="box" data-go2="subject" data-p="${x.id}"><span style="font-size:34px;line-height:1">${esc(x.emoji || "📘")}</span><b>${esc(x.name)}</b>${x.description ? `<span class="mut" style="font-size:12.5px">${esc(x.description)}</span>` : ""}<small>${n} عنصر</small></button>`; }).join("")}</div>`;
+    if (old > 0) h += `<button class="sec full" style="margin-top:14px" data-go2="oldmats">📦 ملفات قديمة (${old})</button>`;
+    return h;
+  }
+  const SEC = [["material", "📄", "المادة العلمية"], ["summary", "📝", "ملخصات"], ["question", "❓", "أسئلة"]];
+  let secSel = "material", lastSid = null;
+  async function viewSubject() {
+    const { subject: s, items } = await db.subjectItems(param);
+    if (!s) return `<div class="empty">المادة مش موجودة</div>`;
+    const hh = document.querySelector("header h1"); if (hh) hh.textContent = s.name;
+    if (lastSid !== String(s.id)) { secSel = "material"; lastSid = String(s.id); }
+    const by = { material: [], summary: [], question: [] };
+    items.forEach((i) => by[i.section] && by[i.section].push(i));
+    const lbl = { material: ["اسم الملف / المحاضرة", "وصف (اختياري)"], summary: ["عنوان الملخص", "نص الملخص"], question: ["السؤال", "الإجابة"] };
+    let h = `<div class="card"><div class="row"><span style="font-size:34px;line-height:1">${esc(s.emoji || "📘")}</span><div style="flex:1;padding:0 12px"><h3>${esc(s.name)}</h3>${s.description ? `<div class="mut">${esc(s.description)}</div>` : ""}</div></div></div>`;
+    h += `<div class="chips" id="secs">${SEC.map((x) => `<button class="sec ${secSel === x[0] ? "on" : ""}" data-sec="${x[0]}">${x[1]} ${x[2]}<br>(${by[x[0]].length})</button>`).join("")}</div>`;
+    SEC.forEach(([k]) => {
+      h += `<div class="spane" data-pane="${k}" ${secSel === k ? "" : "hidden"}>`;
+      if (isStaff()) h += `<details class="card"><summary>+ إضافة</summary><form data-act="addItem" data-id="${s.id}:${k}"><input name="title" maxlength="300" placeholder="${lbl[k][0]}" required><textarea name="body" rows="${k === "summary" ? 6 : 3}" maxlength="20000" placeholder="${lbl[k][1]}"></textarea><label>ملف (اختياري، لحد 50 ميجا)</label><input name="file" type="file"><label>أو لينك (https)</label><input name="url" type="url" placeholder="https://"><button class="full">حفظ</button></form></details>`;
+      if (!by[k].length) h += `<div class="empty">مفيش حاجة هنا لسه</div>`;
+      by[k].forEach((i) => {
+        const link = i.url ? `<a class="file" data-open="${i.id}" data-t="${esc(i.title)}" data-sid="${s.id}" href="${esc(i.url)}" target="_blank" rel="noopener">فتح</a>` : "";
+        const del = isStaff() ? `<button class="bad" data-act="delItem" data-id="${i.id}">حذف</button>` : "";
+        if (k === "material") h += `<div class="card"><div class="row"><div style="min-width:0"><b>${esc(i.title)}</b>${i.body ? `<div class="mut" style="white-space:pre-wrap">${esc(i.body)}</div>` : ""}</div><div class="row">${link}${del}</div></div></div>`;
+        else if (k === "summary") h += `<details class="card"><summary><b>${esc(i.title)}</b></summary><div class="info">${esc(i.body || "")}</div><div class="row" style="margin-top:8px">${link}${del}</div></details>`;
+        else h += `<details class="card"><summary><b>${esc(i.title)}</b></summary><div class="expl">${esc(i.body || "لسه ما اتكتبتش إجابة")}</div><div class="row" style="margin-top:8px">${link}${del}</div></details>`;
+      });
+      h += `</div>`;
+    });
+    return h;
+  }
+  function bindSubject() {
+    document.querySelectorAll("[data-sec]").forEach((b) => (b.onclick = () => {
+      secSel = b.dataset.sec;
+      document.querySelectorAll("[data-sec]").forEach((x) => x.classList.toggle("on", x === b));
+      document.querySelectorAll(".spane").forEach((p) => (p.hidden = p.dataset.pane !== secSel));
+    }));
+    document.querySelectorAll("[data-open]").forEach((a) => (a.onclick = () => { const r = lsj("recent", []).filter((x) => x.id !== "s" + a.dataset.open); r.unshift({ id: "s" + a.dataset.open, title: a.dataset.t, sid: a.dataset.sid }); localStorage.setItem("recent", JSON.stringify(r.slice(0, 5))); }));
+  }
+  act.addItem = (f, id) => run(async () => {
+    const [sid, section] = id.split(":");
+    const d = new FormData(f), file = d.get("file"), url = String(d.get("url") || "").trim();
+    if (url && !/^https:\/\//i.test(url)) throw new Error("اللينك لازم يبدأ بـ https://");
+    if (file && file.size > 50 * 1024 * 1024) throw new Error("الملف أكبر من 50 ميجا");
+    if (file && file.size) toast("جاري الرفع...");
+    await db.addItem({ subject_id: Number(sid), section, title: String(d.get("title")).trim(), body: String(d.get("body") || "").trim(), url }, file && file.size ? file : null, me.id);
+  }, "اتضاف");
+  act.delItem = (el, id) => confirm("تحذف العنصر؟") && run(() => db.del("subject_items", Number(id)));
 
   async function viewMaterials() {
     const list = (await db.materials()).filter((m) => vis(m.course));
