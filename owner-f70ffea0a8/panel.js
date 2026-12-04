@@ -7,9 +7,6 @@
   const must = (r) => { if (r.error) throw new Error(r.error.message); return r.data; };
   const emailOf = (p) => String(p).replace(/\D/g, "") + "@hub-students.app";
   const fdt = (d) => (d ? new Date(d).toLocaleString("ar-EG", { dateStyle: "medium", timeStyle: "short" }) : "-");
-  const CAIRO = "Africa/Cairo";
-  const cparts = (ms) => { const p = new Intl.DateTimeFormat("en-US", { timeZone: CAIRO, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(new Date(ms)); const g = (k) => +p.find((x) => x.type === k).value; return Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute")); };
-  const cairoToISO = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(v || "")); if (!m) return null; const want = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]); let t = want - (cparts(want) - want); t = want - (cparts(t) - t); return new Date(t).toISOString(); };
   const mb = (b) => (Number(b || 0) / 1048576).toFixed(1) + " MB";
   const YEARS = ["الفرقة الأولى", "الفرقة الثانية", "الفرقة الثالثة", "الفرقة الرابعة"];
   const DAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربع", "الخميس", "الجمعة", "السبت"];
@@ -19,7 +16,7 @@
     announcements: { n: "الإعلانات", t: "title", cb: 1, f: [["title", "العنوان", "text", 1], ["body", "النص", "area"], ["pinned", "مثبّت في الرئيسية", "bool"]] },
     tasks: { n: "المهام والمواعيد", t: "title", cb: 1, f: [["title", "العنوان", "text", 1], ["details", "التفاصيل", "area"], ["course", "المادة", "text"], ["due_at", "آخر ميعاد", "dt"]] },
     materials: { n: "الملفات والمحاضرات", t: "title", cb: 1, upload: 1, f: [["title", "الاسم", "text", 1], ["course", "المادة", "text"], ["term", "الترم", "text"], ["url", "لينك https (أو ارفع ملف)", "url"], ["archived", "مؤرشف", "bool"]] },
-    courses: { n: "المواد الدراسية", t: "name", f: [["name", "اسم المادة", "text", 1], ["doctor", "الدكتور", "text"], ["year", "الفرقة", "sel:" + YEARS.join("|")], ["exam_at", "ميعاد الامتحان (بتوقيت القاهرة)", "dt"], ["exam_info", "معلومات الامتحان", "area"]] },
+    courses: { n: "المواد الدراسية", t: "name", f: [["name", "اسم المادة", "text", 1], ["doctor", "الدكتور", "text"], ["year", "الفرقة", "sel:" + YEARS.join("|")], ["exam_at", "ميعاد الامتحان", "dt"], ["exam_info", "معلومات الامتحان", "area"]] },
     lectures: { n: "جدول المحاضرات", t: "course", f: [["course", "المادة", "text", 1], ["doctor", "الدكتور", "text"], ["place", "المكان", "text"], ["dow", "اليوم", "selv:" + DAYS.map((d, i) => i + "=" + d).join("|"), 1], ["start_time", "من (مثال 09:00)", "text", 1], ["end_time", "إلى", "text"]] },
     topics: { n: "موضوعات المنهج", t: "title", f: [["course", "المادة", "text", 1], ["title", "الموضوع", "text", 1], ["ord", "الترتيب", "num"]] },
     quizzes: { n: "الكويزات", t: "title", cb: 1, f: [["title", "العنوان", "text", 1], ["course", "المادة", "text"]] },
@@ -37,9 +34,6 @@
     qa: { n: "أسئلة الطلبة (مراجعة)", t: "body", review: "approved", f: [["course", "المادة", "text"], ["body", "السؤال", "area", 1], ["answer", "الرد", "area"], ["approved", "معتمد", "bool"]], noadd: 1 },
     issues: { n: "بلاغات واقتراحات", t: "body", review: "status", f: [["kind", "النوع", "sel:bug|content|idea"], ["body", "النص", "area", 1], ["status", "الحالة", "sel:open|done"]], noadd: 1 },
   };
-  T.subjects = { n: "المواد", t: "name", f: [["name", "اسم المادة", "text", 1], ["emoji", "رمز (إيموجي) مثلا 🫀", "text"], ["description", "وصف قصير", "text"], ["ord", "الترتيب (الأصغر الأول)", "num"]] };
-  T.subject_items = { n: "محتوى المواد", t: "title", cb: 1, upload: 1, f: [["subject_id", "المادة", "fk:subjects:name", 1], ["section", "القسم", "sel:material|summary|question", 1], ["title", "العنوان", "text", 1], ["body", "النص", "area"], ["url", "لينك https (أو ارفع ملف)", "url"], ["ord", "الترتيب", "num"]] };
-  const SECS = [["material", "📄", "المادة العلمية", "اسم الملف / المحاضرة", "وصف (اختياري)"], ["summary", "📝", "ملخصات", "عنوان الملخص", "نص الملخص"], ["question", "❓", "أسئلة", "السؤال", "الإجابة / الشرح"]];
   const GROUPS = [["📢 الأساسي", ["announcements", "tasks", "materials", "links"]], ["📚 الدراسة", ["courses", "lectures", "topics", "glossary", "checklists", "cases", "rotations"]], ["🧠 اختبارات وحفظ", ["quizzes", "questions", "decks", "cards", "polls"]], ["✅ مراجعة", ["summaries", "study_sessions", "qa", "issues"]]];
 
   let uid = null, tab = "home", cur = null, idleT = null;
@@ -109,13 +103,13 @@
   ["click", "keydown", "touchstart"].forEach((ev) => document.addEventListener(ev, bump, { passive: true }));
 
   // ---------- shell ----------
-  const TABS = [["home", "📊", "نظرة"], ["users", "👥", "الأعضاء"], ["subj", "📚", "المواد"], ["content", "🗂️", "المحتوى"], ["settings", "⚙️", "الإعدادات"], ["log", "🧾", "السجل"]];
+  const TABS = [["home", "📊", "نظرة"], ["users", "👥", "الأعضاء"], ["content", "🗂️", "المحتوى"], ["settings", "⚙️", "الإعدادات"], ["log", "🧾", "السجل"]];
   function home() { bump(); go("home"); }
   async function go(t, p) {
     tab = t; cur = p || null;
     $app.innerHTML = `<header><h1>لوحة المالك</h1><button class="sec sm" data-a="out">خروج</button></header><main id="m"><div class="mut" style="padding:20px">...</div></main>
       <nav><div>${TABS.map((x) => `<button data-a="tab" data-v="${x[0]}" class="${x[0] === tab ? "on" : ""}">${x[1]}<br>${x[2]}</button>`).join("")}</div></nav>`;
-    try { await ({ home: vHome, users: vUsers, subj: vSubj, content: vContent, settings: vSettings, log: vLog }[tab])(document.getElementById("m")); }
+    try { await ({ home: vHome, users: vUsers, content: vContent, settings: vSettings, log: vLog }[tab])(document.getElementById("m")); }
     catch (e) { document.getElementById("m").innerHTML = `<div class="card">⚠️ ${esc(e.message)}</div>`; }
   }
   const rpc = async (fn, a) => must(await sb.rpc(fn, a || {}));
@@ -149,32 +143,6 @@
     const q = document.getElementById("uq"); q.oninput = () => { UQ = q.value; clearTimeout(q._t); q._t = setTimeout(() => vUsers(m), 300); };
   }
 
-  // ---------- subjects ----------
-  async function vSubj(m) {
-    if (cur && cur.f) return vForm(m);
-    if (cur && cur.sid) return vSubjOne(m);
-    const subs = must(await sb.from("subjects").select("*").order("ord").order("id").limit(200));
-    const its = must(await sb.from("subject_items").select("subject_id,section").limit(10000));
-    const cnt = (id, k) => its.filter((x) => x.subject_id === id && (!k || x.section === k)).length;
-    m.innerHTML = `<div class="row"><b>المواد (${subs.length})</b><button class="sm" data-a="sbnew">+ مادة جديدة</button></div>
-      <div class="mut">الطلبة بيشوفوا المواد دي في تاب "المواد" وجواها المحتوى، للقراءة بس.</div>
-      ${subs.map((x) => `<div class="card"><div class="row" style="cursor:pointer" data-a="sbopen" data-id="${x.id}"><div><b>${esc(x.emoji || "📘")} ${esc(x.name)}</b><div class="mut">${SECS.map((z) => z[1] + " " + cnt(x.id, z[0])).join(" · ")}</div></div><span class="mut">فتح ›</span></div>
-        <div class="row" style="margin-top:8px"><button class="sm" data-a="sbopen" data-id="${x.id}">المحتوى</button><button class="sec sm" data-a="sbedit" data-id="${x.id}">تعديل</button><button class="bad sm" data-a="sbdel" data-id="${x.id}" data-n="${esc(x.name)}" data-c="${cnt(x.id)}">حذف</button></div></div>`).join("") || '<div class="card mut">لسه مفيش مواد. دوس "مادة جديدة" عشان تبدأ.</div>'}`;
-    SUBS = subs; ITS = its;
-  }
-  let SUBS = [], ITS = [];
-  async function vSubjOne(m) {
-    const sid = cur.sid, sec = cur.sec || "material";
-    const [sj, its] = await Promise.all([sb.from("subjects").select("*").eq("id", sid).single(), sb.from("subject_items").select("*").eq("subject_id", sid).order("ord").order("id").limit(2000)]);
-    const s = must(sj), items = must(its);
-    const cur2 = SECS.find((x) => x[0] === sec), list = items.filter((x) => x.section === sec);
-    m.innerHTML = `<div class="row"><button class="sec sm" data-a="sbback">‹ المواد</button><b>${esc(s.emoji || "📘")} ${esc(s.name)}</b><span></span></div>
-      <div class="tabs">${SECS.map((x) => `<button class="${x[0] === sec ? "" : "sec"} sm" data-a="sbsec" data-v="${x[0]}">${x[1]} ${x[2]} (${items.filter((i) => i.section === x[0]).length})</button>`).join("")}</div>
-      <button class="full" data-a="sbadd">+ إضافة في "${cur2[2]}"</button>
-      ${list.map((i) => `<div class="card"><div style="white-space:pre-wrap;word-break:break-word"><b>${esc(i.title)}</b></div>${i.body ? `<div class="mut" style="white-space:pre-wrap;word-break:break-word">${esc(String(i.body).slice(0, 160))}${i.body.length > 160 ? "..." : ""}</div>` : ""}${i.url ? `<div class="mut">🔗 فيه ملف/لينك</div>` : ""}
-        <div class="row" style="margin-top:6px"><span class="mut">ترتيب ${i.ord}</span><div class="row"><button class="sec sm" data-a="sbiedit" data-id="${i.id}">تعديل</button><button class="bad sm" data-a="sbidel" data-id="${i.id}">حذف</button></div></div></div>`).join("") || '<div class="mut" style="padding:14px">القسم فاضي. دوس إضافة.</div>'}`;
-    ITS = items;
-  }
   // ---------- content ----------
   async function vContent(m) {
     if (!cur) {
@@ -200,16 +168,13 @@
     if (!FK[tb]) FK[tb] = must(await sb.from(tb).select("id," + col).order("id", { ascending: false }).limit(500));
     return FK[tb].map((r) => [r.id, r[col]]);
   }
-  const toLocalDT = (v) => { if (!v) return ""; return new Date(cparts(new Date(v).getTime())).toISOString().slice(0, 16); };
+  const toLocalDT = (v) => { if (!v) return ""; const d = new Date(v), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
   async function vForm(m) {
-    const d = T[cur.t], r = cur.row || cur.pre || {};
+    const d = T[cur.t], r = cur.row || {};
     let h = "";
     for (const f of d.f) {
       const [c, l, ty, req] = f, v = r[c], tp = ty.split(":")[0];
-      if (cur.ret && cur.t === "subject_items" && (c === "subject_id" || c === "section")) { h += `<input type="hidden" name="${c}" value="${esc(v)}">`; continue; }
-      let l2 = l;
-      if (cur.ret && cur.t === "subject_items") { const sc = SECS.find((x) => x[0] === r.section); if (sc && c === "title") l2 = sc[3]; if (sc && c === "body") l2 = sc[4]; }
-      h += `<label>${esc(l2)}${req ? " *" : ""}</label>`;
+      h += `<label>${esc(l)}${req ? " *" : ""}</label>`;
       if (tp === "text" || tp === "url") h += `<input name="${c}" value="${esc(v)}" ${req ? "required" : ""} ${tp === "url" ? 'type="url" placeholder="https://"' : ""}>`;
       else if (tp === "area") h += `<textarea name="${c}" ${req ? "required" : ""}>${esc(v)}</textarea>`;
       else if (tp === "lines") h += `<textarea name="${c}" ${req ? "required" : ""}>${esc(Array.isArray(v) ? v.join("\n") : "")}</textarea>`;
@@ -232,7 +197,7 @@
       if (tp === "bool") v = v === "1";
       else if (tp === "num" || tp === "selv") v = v === "" || v == null ? null : Number(v);
       else if (tp === "fk") v = Number(v);
-      else if (tp === "dt") v = v ? cairoToISO(v) : null;
+      else if (tp === "dt") v = v ? new Date(v).toISOString() : null;
       else if (tp === "lines") { v = String(v).split("\n").map((x) => x.trim()).filter(Boolean); if (v.length < 2) return toast("لازم اختيارين على الأقل"); }
       else { v = String(v == null ? "" : v).trim(); if (v === "") v = null; if (tp === "url" && v && !/^https:\/\//i.test(v)) return toast("اللينك لازم يبدأ بـ https://"); }
       row[c] = v;
@@ -250,7 +215,7 @@
       }
       if (cur.row) must(await sb.from(cur.t).update(row).eq("id", cur.row.id));
       else { if (d.cb) row.created_by = uid; must(await sb.from(cur.t).insert(row)); }
-      delete FK[cur.t]; toast("اتحفظ ✅"); if (cur.ret) return go(cur.ret.tab, cur.ret.p); cur = { t: cur.t }; go("content", cur);
+      delete FK[cur.t]; toast("اتحفظ ✅"); cur = { t: cur.t }; go("content", cur);
     } catch (e) { toast(e.message); }
   }
 
@@ -282,18 +247,9 @@
     ban: async (el) => { if (el.dataset.v === "1" && !confirm("تأكيد إيقاف الحساب؟")) return; await rpc("owner_set_user", { uid: el.dataset.id, new_ban: el.dataset.v === "1" }); toast("تمام ✅"); go("users"); },
     pw: async (el) => { const p = prompt("اكتب كلمة السر الجديدة (6 على الأقل):"); if (!p) return; await rpc("owner_reset_password", { uid: el.dataset.id, pw: p }); toast("اتغيّرت. ابعتها للطالب بنفسك."); },
     del: async (el) => { if (!confirm("حذف " + el.dataset.n + " نهائياً مع كل بياناته؟")) return; await rpc("owner_delete_user", { uid: el.dataset.id }); toast("اتحذف"); go("users"); },
-    sbnew: () => go("subj", { t: "subjects", f: 1, ret: { tab: "subj", p: null }, pre: { ord: SUBS.length + 1 } }),
-    sbopen: (el) => go("subj", { sid: Number(el.dataset.id), sec: "material" }),
-    sbback: () => go("subj"),
-    sbsec: (el) => go("subj", { sid: cur.sid, sec: el.dataset.v }),
-    sbedit: async (el) => { const row = must(await sb.from("subjects").select("*").eq("id", el.dataset.id).single()); go("subj", { t: "subjects", f: 1, row, ret: { tab: "subj", p: null } }); },
-    sbdel: async (el) => { if (!confirm("حذف مادة " + el.dataset.n + " وكل محتواها (" + el.dataset.c + " عنصر) نهائياً؟")) return; must(await sb.from("subjects").delete().eq("id", el.dataset.id)); delete FK.subjects; toast("اتحذفت"); go("subj"); },
-    sbadd: () => go("subj", { t: "subject_items", f: 1, ret: { tab: "subj", p: { sid: cur.sid, sec: cur.sec } }, pre: { subject_id: cur.sid, section: cur.sec, ord: ITS.filter((x) => x.section === cur.sec).length + 1 } }),
-    sbiedit: (el) => { const row = ITS.find((x) => String(x.id) === el.dataset.id); go("subj", { t: "subject_items", f: 1, row, ret: { tab: "subj", p: { sid: cur.sid, sec: cur.sec } } }); },
-    sbidel: async (el) => { if (!confirm("متأكد من الحذف؟")) return; must(await sb.from("subject_items").delete().eq("id", el.dataset.id)); toast("اتحذف"); go("subj", { sid: cur.sid, sec: cur.sec }); },
     tbl: (el) => go("content", { t: el.dataset.v }),
     back: () => go("content"),
-    back2: () => (cur.ret ? go(cur.ret.tab, cur.ret.p) : go("content", { t: cur.t })),
+    back2: () => go("content", { t: cur.t }),
     add: () => go("content", { t: cur.t, f: 1 }),
     edit: async (el) => { const row = must(await sb.from(cur.t).select("*").eq("id", el.dataset.id).single()); go("content", { t: cur.t, f: 1, row }); },
     rm: async (el) => { if (!confirm("متأكد من الحذف؟")) return; must(await sb.from(cur.t).delete().eq("id", el.dataset.id)); delete FK[cur.t]; toast("اتحذف"); go("content", { t: cur.t }); },
