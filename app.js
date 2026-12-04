@@ -27,6 +27,15 @@
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const toast = (m) => { const t = document.getElementById("toast"); t.textContent = m; t.className = "show"; setTimeout(() => (t.className = ""), 2200); };
   const emailOf = (phone) => phone.replace(/\D/g, "") + "@hub-students.app";
+  const CAIRO = "Africa/Cairo";
+  const cairoToISO = (v) => { // "YYYY-MM-DDTHH:MM" typed as Cairo wall time -> exact UTC ISO
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(v || "")); if (!m) return null;
+    const want = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    const off = (ms) => { const p = new Intl.DateTimeFormat("en-US", { timeZone: CAIRO, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(new Date(ms)); const g = (k) => +p.find((x) => x.type === k).value; return Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute")) - ms; };
+    let t = want - off(want); t = want - off(t); return new Date(t).toISOString();
+  };
+  const examDay = (d) => new Date(d).toLocaleDateString("ar-EG", { timeZone: CAIRO, weekday: "long", day: "numeric", month: "long" });
+  const examTime = (d) => new Date(d).toLocaleTimeString("ar-EG", { timeZone: CAIRO, hour: "numeric", minute: "2-digit", hour12: true });
   const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("ar-EG", { day: "numeric", month: "long" }) : "");
 
   // ---------- data layer ----------
@@ -372,7 +381,10 @@
   let tickT;
   function tick() {
     clearInterval(tickT);
-    const up = () => document.querySelectorAll("[data-cd]").forEach((el) => (el.textContent = cd(el.dataset.cd)));
+    const up = () => {
+      document.querySelectorAll("[data-cd]").forEach((el) => (el.textContent = cd(el.dataset.cd)));
+      document.querySelectorAll(".cdgrid").forEach((g) => { const ms = Math.max(0, new Date(g.dataset.at) - Date.now()); const v = { d: Math.floor(ms / 864e5), h: Math.floor(ms / 36e5) % 24, m: Math.floor(ms / 6e4) % 60 }; g.querySelectorAll("[data-cdn]").forEach((b) => (b.textContent = v[b.dataset.cdn])); });
+    };
     up(); tickT = setInterval(up, 30000);
   }
   const hhmm = (t) => { const [h, m] = String(t).split(":").map(Number); const p = h >= 12 ? "م" : "ص"; return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${p}`; };
@@ -797,35 +809,29 @@
     cs.sort((a, b) => (a.exam_at ? new Date(a.exam_at) : 9e15) - (b.exam_at ? new Date(b.exam_at) : 9e15));
     let h = "";
     if (isStaff()) h += `<details class="card"><summary>+ إضافة مقرر</summary><form data-act="addCourse"><input name="name" placeholder="اسم المقرر" required>
-      <select name="year"><option value="">كل الفرق</option>${YEARS.map((y) => `<option>${y}</option>`).join("")}</select><input name="doctor" placeholder="الدكتور (اختياري)"><label>ميعاد الامتحان (اختياري)</label><input name="exam" type="datetime-local">
+      <select name="year"><option value="">كل الفرق</option>${YEARS.map((y) => `<option>${y}</option>`).join("")}</select><input name="doctor" placeholder="الدكتور (اختياري)"><label>ميعاد الامتحان بتوقيت القاهرة (اختياري)</label><input name="exam" type="datetime-local">
       <textarea name="info" rows="4" placeholder="المطلوب للامتحان: المحاضرات، الفصول، ملاحظات"></textarea><button class="full">حفظ</button></form></details>`;
     if (!cs.length) return h + `<div class="empty">مفيش مقررات لسه</div>`;
     return h + cs.map((c) => `<div class="card clk" data-go2="course" data-p="${c.id}"><div class="row"><div><h3>${esc(c.name)}</h3><div class="mut">${esc(c.doctor || "")}</div></div>
-      ${c.exam_at ? `<div style="text-align:left"><div class="mut">${fmtDate(c.exam_at)}</div><b class="cdv" data-cd="${c.exam_at}"></b></div>` : '<span class="mut">بدون ميعاد</span>'}</div></div>`).join("");
+      ${c.exam_at ? `<div style="text-align:left"><div class="mut">${examDay(c.exam_at)}</div><div class="mut">${examTime(c.exam_at)}</div><b class="cdv" data-cd="${c.exam_at}"></b></div>` : '<span class="mut">بدون ميعاد</span>'}</div></div>`).join("");
   }
   act.addCourse = (f) => run(async () => {
     const d = new FormData(f), ex = d.get("exam");
-    await db.insert("courses", { year: d.get("year") || null, name: d.get("name").trim(), doctor: d.get("doctor").trim() || null, exam_at: ex ? new Date(ex).toISOString() : null, exam_info: d.get("info").trim() || null });
+    await db.insert("courses", { year: d.get("year") || null, name: d.get("name").trim(), doctor: d.get("doctor").trim() || null, exam_at: ex ? cairoToISO(ex) : null, exam_info: d.get("info").trim() || null });
   }, "اتضاف");
 
   async function viewCourse() {
     const cs = await db.list("courses", { eq: { id: param } });
     const c = cs[0];
     if (!c) return `<div class="empty">المقرر مش موجود</div>`;
-    const [mats, tasks, lects, quizzes, topics, tdone] = await Promise.all([db.materials(), db.tasks(), db.list("lectures"), db.list("quizzes"), db.list("topics", { eq: { course: c.name }, order: ["ord"] }), db.list("topic_done", { eq: { user_id: me.id } })]);
-    const doneT = new Set(tdone.map((x) => String(x.topic_id)));
-    const tdn = topics.filter((x) => doneT.has(String(x.id))).length;
-    const m = mats.filter((x) => x.course === c.name), t = tasks.filter((x) => x.course === c.name), l = lects.filter((x) => x.course === c.name), q = quizzes.filter((x) => x.course === c.name);
-    let h = `<div class="card"><h3>${esc(c.name)}</h3><div class="mut">${esc(c.doctor || "")}</div>
-      ${c.exam_at ? `<div style="margin-top:8px"><div class="mut">الامتحان: ${fmtDate(c.exam_at)}</div><div class="bigcd" data-cd="${c.exam_at}"></div></div>` : ""}</div>`;
-    h += `<div class="card"><b>المطلوب للامتحان</b><div class="info">${c.exam_info ? esc(c.exam_info) : '<span class="mut">لسه ما اتحددش</span>'}</div></div>`;
-    h += `<div class="card"><div class="row"><b>خريطة المذاكرة</b><span class="mut">${tdn}/${topics.length}</span></div><div class="bar"><i style="width:${topics.length ? Math.round((tdn / topics.length) * 100) : 0}%"></i></div>
-      ${topics.map((x) => `<div class="row li"><span>${esc(x.title)}</span><div class="row"><button class="chk ${doneT.has(String(x.id)) ? "on" : ""}" data-act="topic" data-id="${x.id}">${doneT.has(String(x.id)) ? "✓" : ""}</button>${isStaff() ? `<button class="bad" data-act="delTopic" data-id="${x.id}">حذف</button>` : ""}</div></div>`).join("") || '<div class="mut">لسه ما اتضافتش</div>'}
-      ${isStaff() ? `<form data-act="addTopics" data-id="${esc(c.name)}"><textarea name="t" rows="3" placeholder="موضوع في كل سطر"></textarea><button class="full sec">إضافة مواضيع</button></form>` : ""}</div>`;
-    h += `<div class="card"><b>الملفات (${m.length})</b>${m.map((x) => `<div class="row li"><span>${esc(x.title)}</span>${x.url ? `<a class="file" href="${esc(x.url)}" target="_blank" rel="noopener">فتح</a>` : ""}</div>`).join("") || '<div class="mut">مفيش</div>'}</div>`;
-    h += `<div class="card"><b>المحاضرات</b>${l.map((x) => `<div class="li">${DAYS[x.dow]} ${hhmm(x.start_time)}${x.place ? " · " + esc(x.place) : ""}</div>`).join("") || '<div class="mut">مفيش</div>'}</div>`;
-    h += `<div class="card"><b>المهام</b>${t.map((x) => `<div class="li">${esc(x.title)} ${x.due_at ? `<span class="mut">(${fmtDate(x.due_at)})</span>` : ""}</div>`).join("") || '<div class="mut">مفيش</div>'}</div>`;
-    h += `<div class="card"><b>الكويزات</b>${q.map((x) => `<button class="sec full" data-go2="quiz" data-p="${x.id}">${esc(x.title)}</button>`).join("") || '<div class="mut">مفيش</div>'}</div>`;
+    let h = `<div class="card"><h3>${esc(c.name)}</h3>${c.doctor ? `<div class="mut">${esc(c.doctor)}</div>` : ""}</div>`;
+    if (c.exam_at) {
+      const past = new Date(c.exam_at) <= Date.now();
+      h += `<div class="card exam"><div class="mut">ميعاد الامتحان</div><div class="exday">${examDay(c.exam_at)}</div><div class="extime">الساعة ${examTime(c.exam_at)}</div><div class="mut" style="font-size:12px">بتوقيت القاهرة</div>
+        ${past ? `<div class="exdone">الامتحان بدأ أو خلص</div>` : `<div class="mut" style="margin-top:12px">فاضل على الامتحان</div><div class="cdgrid" data-at="${esc(c.exam_at)}"><div><b data-cdn="d">0</b><span>يوم</span></div><div><b data-cdn="h">0</b><span>ساعة</span></div><div><b data-cdn="m">0</b><span>دقيقة</span></div></div>
+        <button class="full sec" data-act="examIcs" data-id="${c.id}">📅 ضيف في تقويم الموبايل (مع تنبيه)</button>`}</div>`;
+    } else h += `<div class="card"><div class="mut">لسه ما اتحددش ميعاد الامتحان</div></div>`;
+    if (c.exam_info) h += `<div class="card"><b>المطلوب للامتحان</b><div class="info">${esc(c.exam_info)}</div></div>`;
     if (isStaff()) h += `<button class="bad" data-act="delCourse" data-id="${c.id}">حذف المقرر</button>`;
     return h;
   }
@@ -863,6 +869,20 @@
     await db.insert("lectures", { course: d.get("course").trim(), dow: Number(d.get("dow")), start_time: d.get("st"), end_time: d.get("en") || null, place: d.get("place").trim() || null, doctor: d.get("doctor").trim() || null });
   }, "اتضافت");
   act.delLect = (el, id) => confirm("تحذف المحاضرة؟") && run(() => db.del("lectures", id));
+  const examEvent = (c) => {
+    const z = (d) => new Date(d).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+    const ic = (v) => String(v == null ? "" : v).replace(/[\\;,]/g, "\\$&").replace(/[\r\n]+/g, " ");
+    const d = new Date(c.exam_at), e = new Date(d.getTime() + 2 * 36e5);
+    const al = (t, txt) => `BEGIN:VALARM\r\nTRIGGER:${t}\r\nACTION:DISPLAY\r\nDESCRIPTION:${txt}\r\nEND:VALARM`;
+    return `BEGIN:VEVENT\r\nUID:exam${c.id}@nursing\r\nDTSTAMP:${z(new Date())}\r\nDTSTART:${z(d)}\r\nDTEND:${z(e)}\r\nSUMMARY:${"امتحان " + ic(c.name)}\r\n${al("-P1D", "امتحان " + ic(c.name) + " بكرة")}\r\n${al("-PT3H", "امتحان " + ic(c.name) + " بعد 3 ساعات")}\r\n${al("-PT1H", "امتحان " + ic(c.name) + " بعد ساعة")}\r\nEND:VEVENT`;
+  };
+  act.examIcs = async (el, id) => {
+    const c = (await db.list("courses", { eq: { id } }))[0]; if (!c || !c.exam_at) return;
+    const txt = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Nursing//AR\r\n${examEvent(c)}\r\nEND:VCALENDAR`;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([txt], { type: "text/calendar;charset=utf-8" }));
+    a.download = "exam.ics"; document.body.appendChild(a); a.click(); a.remove();
+  };
   act.ics = async () => {
     const [ls, cs] = await Promise.all([db.list("lectures"), db.list("courses")]);
     const p2 = (n) => String(n).padStart(2, "0");
@@ -876,10 +896,7 @@
       const e = new Date(d); if (l.end_time) { const [eh, em] = l.end_time.split(":").map(Number); e.setHours(eh, em); } else e.setHours(h + 1);
       ev.push(`BEGIN:VEVENT\r\nUID:lec${l.id}@nursing\r\nDTSTAMP:${loc(new Date())}\r\nDTSTART;TZID=Africa/Cairo:${loc(d)}\r\nDTEND;TZID=Africa/Cairo:${loc(e)}\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:${ic(l.course)}\r\nLOCATION:${ic(l.place)}\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:DISPLAY\r\nDESCRIPTION:${ic(l.course)}\r\nEND:VALARM\r\nEND:VEVENT`);
     });
-    cs.filter((c) => c.exam_at && new Date(c.exam_at) > new Date()).forEach((c) => {
-      const d = new Date(c.exam_at), e = new Date(d.getTime() + 2 * 36e5);
-      ev.push(`BEGIN:VEVENT\r\nUID:exam${c.id}@nursing\r\nDTSTAMP:${loc(new Date())}\r\nDTSTART;TZID=Africa/Cairo:${loc(d)}\r\nDTEND;TZID=Africa/Cairo:${loc(e)}\r\nSUMMARY:امتحان ${ic(c.name)}\r\nBEGIN:VALARM\r\nTRIGGER:-P1D\r\nACTION:DISPLAY\r\nDESCRIPTION:امتحان ${ic(c.name)} بكرة\r\nEND:VALARM\r\nEND:VEVENT`);
-    });
+    cs.filter((c) => c.exam_at && new Date(c.exam_at) > new Date()).forEach((c) => ev.push(examEvent(c)));
     const txt = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Nursing//AR\r\n${ev.join("\r\n")}\r\nEND:VCALENDAR`.replace(/\\r\\n/g, "\r\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([txt], { type: "text/calendar;charset=utf-8" }));
