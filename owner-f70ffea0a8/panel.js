@@ -7,6 +7,9 @@
   const must = (r) => { if (r.error) throw new Error(r.error.message); return r.data; };
   const emailOf = (p) => String(p).replace(/\D/g, "") + "@hub-students.app";
   const fdt = (d) => (d ? new Date(d).toLocaleString("ar-EG", { dateStyle: "medium", timeStyle: "short" }) : "-");
+  const CAIRO = "Africa/Cairo";
+  const cparts = (ms) => { const p = new Intl.DateTimeFormat("en-US", { timeZone: CAIRO, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(new Date(ms)); const g = (k) => +p.find((x) => x.type === k).value; return Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute")); };
+  const cairoToISO = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(v || "")); if (!m) return null; const want = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]); let t = want - (cparts(want) - want); t = want - (cparts(t) - t); return new Date(t).toISOString(); };
   const mb = (b) => (Number(b || 0) / 1048576).toFixed(1) + " MB";
   const YEARS = ["الفرقة الأولى", "الفرقة الثانية", "الفرقة الثالثة", "الفرقة الرابعة"];
   const DAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربع", "الخميس", "الجمعة", "السبت"];
@@ -16,7 +19,7 @@
     announcements: { n: "الإعلانات", t: "title", cb: 1, f: [["title", "العنوان", "text", 1], ["body", "النص", "area"], ["pinned", "مثبّت في الرئيسية", "bool"]] },
     tasks: { n: "المهام والمواعيد", t: "title", cb: 1, f: [["title", "العنوان", "text", 1], ["details", "التفاصيل", "area"], ["course", "المادة", "text"], ["due_at", "آخر ميعاد", "dt"]] },
     materials: { n: "الملفات والمحاضرات", t: "title", cb: 1, upload: 1, f: [["title", "الاسم", "text", 1], ["course", "المادة", "text"], ["term", "الترم", "text"], ["url", "لينك https (أو ارفع ملف)", "url"], ["archived", "مؤرشف", "bool"]] },
-    courses: { n: "المواد الدراسية", t: "name", f: [["name", "اسم المادة", "text", 1], ["doctor", "الدكتور", "text"], ["year", "الفرقة", "sel:" + YEARS.join("|")], ["exam_at", "ميعاد الامتحان", "dt"], ["exam_info", "معلومات الامتحان", "area"]] },
+    courses: { n: "المواد الدراسية", t: "name", f: [["name", "اسم المادة", "text", 1], ["doctor", "الدكتور", "text"], ["year", "الفرقة", "sel:" + YEARS.join("|")], ["exam_at", "ميعاد الامتحان (بتوقيت القاهرة)", "dt"], ["exam_info", "معلومات الامتحان", "area"]] },
     lectures: { n: "جدول المحاضرات", t: "course", f: [["course", "المادة", "text", 1], ["doctor", "الدكتور", "text"], ["place", "المكان", "text"], ["dow", "اليوم", "selv:" + DAYS.map((d, i) => i + "=" + d).join("|"), 1], ["start_time", "من (مثال 09:00)", "text", 1], ["end_time", "إلى", "text"]] },
     topics: { n: "موضوعات المنهج", t: "title", f: [["course", "المادة", "text", 1], ["title", "الموضوع", "text", 1], ["ord", "الترتيب", "num"]] },
     quizzes: { n: "الكويزات", t: "title", cb: 1, f: [["title", "العنوان", "text", 1], ["course", "المادة", "text"]] },
@@ -197,7 +200,7 @@
     if (!FK[tb]) FK[tb] = must(await sb.from(tb).select("id," + col).order("id", { ascending: false }).limit(500));
     return FK[tb].map((r) => [r.id, r[col]]);
   }
-  const toLocalDT = (v) => { if (!v) return ""; const d = new Date(v), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const toLocalDT = (v) => { if (!v) return ""; return new Date(cparts(new Date(v).getTime())).toISOString().slice(0, 16); };
   async function vForm(m) {
     const d = T[cur.t], r = cur.row || cur.pre || {};
     let h = "";
@@ -229,7 +232,7 @@
       if (tp === "bool") v = v === "1";
       else if (tp === "num" || tp === "selv") v = v === "" || v == null ? null : Number(v);
       else if (tp === "fk") v = Number(v);
-      else if (tp === "dt") v = v ? new Date(v).toISOString() : null;
+      else if (tp === "dt") v = v ? cairoToISO(v) : null;
       else if (tp === "lines") { v = String(v).split("\n").map((x) => x.trim()).filter(Boolean); if (v.length < 2) return toast("لازم اختيارين على الأقل"); }
       else { v = String(v == null ? "" : v).trim(); if (v === "") v = null; if (tp === "url" && v && !/^https:\/\//i.test(v)) return toast("اللينك لازم يبدأ بـ https://"); }
       row[c] = v;
