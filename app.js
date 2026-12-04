@@ -101,6 +101,13 @@
         must(await sb.from("subject_items").insert({ subject_id: it.subject_id, section: it.section, title: it.title, body: it.body || null, url, created_by: uid }));
       },
       async addSubject(x) { must(await sb.from("subjects").insert(x)); },
+      async pushCall(mode) {
+        const { data } = await sb.auth.getSession();
+        const r = await fetch(C.SUPABASE_URL + "/functions/v1/exam-push", { method: "POST", headers: { "Content-Type": "application/json", apikey: C.SUPABASE_ANON_KEY, Authorization: "Bearer " + (data.session ? data.session.access_token : "") }, body: JSON.stringify({ mode }) });
+        return r.json();
+      },
+      async pushSave(sub) { const j = sub.toJSON(); must(await sb.rpc("save_push_sub", { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_ua: navigator.userAgent })); },
+      async pushForget(endpoint) { try { must(await sb.from("push_subs").delete().eq("endpoint", endpoint)); } catch (e) {} },
       async oldCount() { const r = await sb.from("materials").select("id", { count: "exact", head: true }); return r.count || 0; },
       async addMaterial(m, file, uid) {
         let url = m.url || null;
@@ -244,6 +251,8 @@
       async subjects() { return [...S.subjects].sort((a, b) => a.ord - b.ord).map((x) => { const c = { material: 0, summary: 0, question: 0 }; S.subject_items.filter((i) => i.subject_id === x.id).forEach((i) => c[i.section]++); return { ...x, counts: c }; }); },
       async subjectItems(sid) { return { subject: S.subjects.find((x) => String(x.id) === String(sid)) || null, items: S.subject_items.filter((i) => String(i.subject_id) === String(sid)).sort((a, b) => a.ord - b.ord) }; },
       async addItem(it, file) { S.subject_items.push({ id: nid(S.subject_items), ...it, url: it.url || (file ? "#" : null), ord: 99, created_at: iso(0) }); save(); },
+      async pushCall() { return { ok: false, error: "demo" }; },
+      async pushSave() {}, async pushForget() {},
       async addSubject(x) { S.subjects.push({ id: nid(S.subjects), ...x }); save(); },
       async oldCount() { return S.materials.length; },
       async tasks() { return [...S.tasks].sort((a, b) => new Date(a.due_at) - new Date(b.due_at)); },
@@ -1168,8 +1177,43 @@
   }
   act.role = (el, id) => run(() => db.setRole(id, el.value), "اتغيّر");
 
+  const b64u = (k) => { const p = "=".repeat((4 - (k.length % 4)) % 4), r = atob((k + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from([...r].map((c) => c.charCodeAt(0))); };
+  async function notifState() {
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const standalone = navigator.standalone || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+    if (ios && !standalone) return "ios-install";
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window) || DEMO) return "unsupported";
+    if (Notification.permission === "denied") return "denied";
+    try {
+      const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, rj) => setTimeout(rj, 2500))]);
+      const sub = await reg.pushManager.getSubscription();
+      return sub && Notification.permission === "granted" ? "on" : "off";
+    } catch (e) { return "off"; }
+  }
+  async function notifCard() {
+    const st = await notifState();
+    const msg = { "ios-install": "على الآيفون لازم تضيف التطبيق للشاشة الرئيسية الأول: اضغط زر المشاركة في سفاري ثم \"إضافة إلى الشاشة الرئيسية\"، وافتح التطبيق من الأيقونة وبعدين فعّل الإشعارات.", unsupported: "المتصفح ده مش بيدعم الإشعارات. جرّب كروم على أندرويد، أو أضف التطبيق للشاشة الرئيسية.", denied: "الإشعارات متقفلة للتطبيق ده في إعدادات المتصفح أو الموبايل. افتح إعدادات الموقع واسمح بالإشعارات وبعدين ارجع هنا.", off: "الإشعارات مقفولة. فعّلها عشان يجيلك تنبيه قبل الامتحان بيوم وبـ3 ساعات وبساعة، حتى لو التطبيق مقفول.", on: "الإشعارات شغالة ✅ هيجيلك تنبيه قبل الامتحان بيوم وبـ3 ساعات وبساعة." }[st];
+    return `<div class="card"><b>🔔 إشعارات الامتحانات</b><div class="mut" style="margin:6px 0">${msg}</div>
+      ${st === "off" ? `<button class="full" data-act="pushOn">فعّل الإشعارات</button>` : ""}${st === "on" ? `<div class="row">${me.role === "admin" ? `<button class="sec" data-act="pushTest">جرّب إشعار دلوقتي</button>` : ""}<button class="sec" data-act="pushOff">إيقاف</button></div>` : ""}</div>`;
+  }
+  act.pushOn = () => run(async () => {
+    if ((await Notification.requestPermission()) !== "granted") throw new Error("لازم توافق على الإشعارات");
+    const reg = await navigator.serviceWorker.ready;
+    const kr = await fetch(C.SUPABASE_URL + "/functions/v1/exam-push", { method: "POST", headers: { "Content-Type": "application/json", apikey: C.SUPABASE_ANON_KEY }, body: JSON.stringify({ mode: "pubkey" }) }).then((r) => r.json());
+    if (!kr.key) throw new Error("مشكلة في السيرفر، جرّب بعد شوية");
+    let sub = await reg.pushManager.getSubscription();
+    if (sub) { try { await sub.unsubscribe(); } catch (e) {} }
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(kr.key) });
+    await db.pushSave(sub);
+  }, "الإشعارات اشتغلت ✅");
+  act.pushOff = () => run(async () => {
+    const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+    if (sub) { await db.pushForget(sub.endpoint); await sub.unsubscribe(); }
+  }, "اتقفلت الإشعارات");
+  act.pushTest = () => run(async () => { const r = await db.pushCall("test"); if (!r.ok) throw new Error(r.error || "ما اتبعتش"); }, "اتبعت إشعار تجريبي، شوفه على الموبايل");
   async function viewMe() {
     return `<div class="card"><h3>${esc(me.name)}</h3><div class="mut">${esc(me.phone || "")} · ${esc(roleName[me.role])}</div></div>
+      ${await notifCard()}
       <form class="card" data-act="saveCohort"><b>فرقتي</b><select name="year"><option value="">اختار الفرقة</option>${YEARS.map((y) => `<option ${me.year === y ? "selected" : ""}>${y}</option>`).join("")}</select>
       <input name="grp" placeholder="المجموعة / السكشن (اختياري)" value="${esc(me.grp || "")}"><div class="mut">لما تختار فرقتك بتشوف مواد ومواعيد فرقتك بس.</div><button class="full">حفظ</button></form>
       <button class="full sec" data-act="shareApp">مشاركة التطبيق مع زمايلك</button>
