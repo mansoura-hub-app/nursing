@@ -258,6 +258,7 @@
       const file = fd.get("file");
       if (d.upload && file && file.size) {
         if (file.size > 50 * 1048576) return toast("الملف أكبر من 50 ميجا");
+        if (/\.(pptx?)$/i.test(file.name) && !confirm("ملفات PowerPoint مش بتتعرض جوه التطبيق (الطالب هيفتحها بتطبيق تاني). الأفضل تحوّلها PDF قبل الرفع. ترفعها زي ما هي؟")) return;
         toast("جاري الرفع...");
         const ext = (file.name.split(".").pop() || "bin").replace(/[^a-z0-9]/gi, "");
         const path = crypto.randomUUID() + "." + ext;
