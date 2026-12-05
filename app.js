@@ -783,14 +783,72 @@
 
 
   act.archMat = (el, id) => { const [m, a] = id.split(":"); run(() => db.update("materials", m, { archived: a === "1" }), a === "1" ? "اتأرشف" : "اترجع"); };
+  // ---------- in-app file viewer (PDF, images, text, Word, Excel, audio/video) ----------
+  const loadScript = (src) => new Promise((ok, no) => { if (document.querySelector(`script[data-v="${src}"]`)) return ok(); const s = document.createElement("script"); s.src = src; s.dataset.v = src; s.onload = ok; s.onerror = () => no(new Error("تعذر تحميل العارض")); document.head.appendChild(s); });
+  const fileExt = (u) => { try { return decodeURIComponent(new URL(u, location.href).pathname).split(".").pop().toLowerCase(); } catch (e) { return ""; } };
+  const isAppFile = (u) => /\/storage\/v1\/object\/sign\/materials\//.test(u || "");
+  const cleanHtml = (h) => { const t = document.createElement("template"); t.innerHTML = h; t.content.querySelectorAll("script,style,iframe,object,embed,link,meta,form").forEach((n) => n.remove()); t.content.querySelectorAll("*").forEach((n) => { [...n.attributes].forEach((a) => { const k = a.name.toLowerCase(), v = a.value.trim().toLowerCase(); if (k.startsWith("on") || ((k === "href" || k === "src") && !(v.startsWith("http") || v.startsWith("data:image/") || v.startsWith("mailto:") || v.startsWith("#")))) n.removeAttribute(a.name); }); if (n.tagName === "A") { n.target = "_blank"; n.rel = "noopener"; } }); return t.innerHTML; };
+  async function fileView(box, url, name) {
+    const ext = fileExt(url);
+    const fallback = (msg) => { box.innerHTML = `<div class="card" style="margin:16px"><b>${esc(msg)}</b><div class="mut" style="margin:8px 0">تقدر تفتحه بتطبيق تاني على موبايلك أو تنزّله.</div><a class="file" href="${esc(url)}" target="_blank" rel="noopener" download>فتح / تنزيل</a></div>`; };
+    box.innerHTML = '<div class="empty">...جاري التحميل</div>';
+    try {
+      if (["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) { box.innerHTML = `<div style="overflow:auto;height:100%;text-align:center;background:#222"><img src="${esc(url)}" alt="" style="max-width:100%;height:auto"></div>`; return; }
+      if (["mp4", "webm", "mov", "m4v"].includes(ext)) { box.innerHTML = `<video src="${esc(url)}" controls playsinline style="width:100%;max-height:100%;background:#000"></video>`; return; }
+      if (["mp3", "m4a", "ogg", "wav"].includes(ext)) { box.innerHTML = `<div style="padding:24px"><audio src="${esc(url)}" controls style="width:100%"></audio></div>`; return; }
+      if (["ppt", "pptx"].includes(ext)) return fallback("ملفات PowerPoint مش بتتعرض جوه التطبيق");
+      const r = await fetch(url); if (!r.ok) throw new Error("الملف مش متاح");
+      if (ext === "txt") { const t = await r.text(); box.innerHTML = `<pre style="white-space:pre-wrap;word-break:break-word;padding:14px;margin:0;overflow:auto;height:100%;box-sizing:border-box">${esc(t)}</pre>`; return; }
+      const buf = await r.arrayBuffer();
+      if (ext === "pdf") {
+        await loadScript("vendor/pdf.min.js"); const L = window.pdfjsLib; L.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+        const pdf = await L.getDocument({ data: buf }).promise;
+        let zoom = 1; const wrap = document.createElement("div"); wrap.style.cssText = "overflow:auto;height:100%;background:#555;text-align:center;padding:6px 0;box-sizing:border-box";
+        const bar = document.createElement("div"); bar.style.cssText = "position:sticky;top:0;z-index:2;display:flex;gap:8px;justify-content:center;padding:4px"; bar.innerHTML = '<button class="sec sm" id="zo">−</button><span class="mut" id="zp" style="color:#fff;align-self:center"></span><button class="sec sm" id="zi">+</button>';
+        const pages = document.createElement("div"); box.innerHTML = ""; wrap.append(bar, pages); box.appendChild(wrap);
+        const baseW = () => Math.min(wrap.clientWidth - 12, 1100);
+        const draw = async () => {
+          pages.innerHTML = ""; const dpr = Math.min(window.devicePixelRatio || 1, 2); const holders = [];
+          bar.querySelector("#zp").textContent = pdf.numPages + " صفحة · " + Math.round(zoom * 100) + "%";
+          for (let n = 1; n <= pdf.numPages; n++) { const pg = await pdf.getPage(n); const v0 = pg.getViewport({ scale: 1 }); const sc = (baseW() * zoom) / v0.width; const v = pg.getViewport({ scale: sc }); const c = document.createElement("canvas"); c.style.cssText = `display:block;margin:6px auto;background:#fff;width:${v.width}px;height:${v.height}px`; c.width = Math.floor(v.width * dpr); c.height = Math.floor(v.height * dpr); pages.appendChild(c); holders.push([c, pg, v]); if (n > 60) break; }
+          const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting && !e.target._d) { e.target._d = 1; const h = holders.find((x) => x[0] === e.target); h[1].render({ canvasContext: e.target.getContext("2d"), viewport: h[1].getViewport({ scale: h[2].scale * dpr }) }); } }), { root: wrap, rootMargin: "600px" });
+          holders.forEach((h) => io.observe(h[0]));
+        };
+        bar.querySelector("#zi").onclick = () => { zoom = Math.min(zoom + 0.25, 3); draw(); };
+        bar.querySelector("#zo").onclick = () => { zoom = Math.max(zoom - 0.25, 0.5); draw(); };
+        await draw(); return;
+      }
+      if (ext === "docx") {
+        await loadScript("vendor/mammoth.min.js"); const out = await window.mammoth.convertToHtml({ arrayBuffer: buf });
+        box.innerHTML = `<div style="overflow:auto;height:100%;background:#fff;color:#111;padding:14px;box-sizing:border-box;line-height:1.8" dir="auto">${cleanHtml(out.value) || "<div class=mut>الملف فاضي</div>"}</div>`; box.querySelectorAll("img").forEach((i) => (i.style.maxWidth = "100%")); box.querySelectorAll("table").forEach((t) => (t.style.cssText = "border-collapse:collapse;max-width:100%")); box.querySelectorAll("td,th").forEach((t) => (t.style.cssText = "border:1px solid #bbb;padding:4px")); return;
+      }
+      if (ext === "xlsx" || ext === "xls") {
+        await loadScript("vendor/xlsx.mini.min.js"); const wb = window.XLSX.read(buf, { type: "array" });
+        const show = (i) => { const sh = wb.Sheets[wb.SheetNames[i]]; return window.XLSX.utils.sheet_to_html(sh, { header: "", footer: "" }); };
+        box.innerHTML = `<div style="display:flex;flex-direction:column;height:100%;background:#fff;color:#111"><div class="row" style="padding:6px;gap:6px;flex-wrap:wrap" id="xt"></div><div id="xb" style="overflow:auto;flex:1;padding:6px" dir="ltr"></div></div>`;
+        const xt = box.querySelector("#xt"), xb = box.querySelector("#xb");
+        const pick = (i) => { xb.innerHTML = cleanHtml(show(i)); xb.querySelectorAll("table").forEach((t) => (t.style.cssText = "border-collapse:collapse")); xb.querySelectorAll("td,th").forEach((t) => (t.style.cssText = "border:1px solid #bbb;padding:3px 6px;white-space:nowrap")); xt.querySelectorAll("button").forEach((b, k) => b.classList.toggle("sec", k !== i)); };
+        wb.SheetNames.forEach((n, i) => { const b = document.createElement("button"); b.className = "sm"; b.textContent = n; b.onclick = () => pick(i); xt.appendChild(b); }); pick(0); return;
+      }
+      fallback("نوع الملف ده مش بيتعرض جوه التطبيق");
+    } catch (e) { fallback("ما قدرناش نعرض الملف جوه التطبيق (" + (e.message || "خطأ") + ")"); }
+  }
+  function openFile(url, title) {
+    const ov = document.createElement("div"); ov.id = "pvf"; ov.style.cssText = "position:fixed;inset:0;background:var(--bg,#f0faf8);z-index:60;display:flex;flex-direction:column";
+    ov.innerHTML = `<div class="row" style="padding:10px;background:var(--ac);color:var(--actx)"><b style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(title || "ملف")}</b><span><a class="file" href="${esc(url)}" target="_blank" rel="noopener" download style="margin-inline-end:6px">تنزيل</a><button class="sec" id="pvfx">إغلاق</button></span></div><div id="pvfb" style="flex:1;min-height:0;position:relative"></div>`;
+    document.body.appendChild(ov); document.getElementById("pvfx").onclick = () => ov.remove();
+    fileView(document.getElementById("pvfb"), url, title);
+  }
+  document.addEventListener("click", (e) => { const a = e.target.closest && e.target.closest("a.file"); if (!a || a.hasAttribute("download") || !isAppFile(a.href)) return; e.preventDefault(); const card = a.closest(".card"); openFile(a.href, a.dataset.t || (card && card.querySelector("b") && card.querySelector("b").textContent) || ""); }, true);
   act.prev = async (el, id) => {
     const m = (await db.materials()).find((x) => String(x.id) === String(id)); if (!m) return;
     let note = ""; try { const r = await db.list("material_notes", { eq: { material_id: m.id } }); note = (r[0] && r[0].body) || ""; } catch (e) {}
     const ov = document.createElement("div"); ov.id = "pv"; ov.style.cssText = "position:fixed;inset:0;background:var(--bg,#f0faf8);z-index:50;display:flex;flex-direction:column";
     ov.innerHTML = `<div class="row" style="padding:10px;background:var(--ac);color:var(--actx)"><b style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(m.title)}</b><button class="sec" id="pvx">إغلاق</button></div>
-      <iframe src="${esc(m.url)}" style="flex:1;border:0;width:100%;background:#fff"></iframe>
+      <div id="pvbox" style="flex:1;min-height:0;position:relative"></div>
       <div style="padding:8px"><textarea id="pvn" rows="3" maxlength="2000" placeholder="ملاحظاتك على الملف (خاصة بيك، محدش بيشوفها)">${esc(note)}</textarea><div class="row"><button class="full" id="pvs">حفظ الملاحظة</button><a class="file" href="${esc(m.url)}" target="_blank" rel="noopener">فتح في صفحة</a></div></div>`;
     document.body.appendChild(ov);
+    if (isAppFile(m.url)) fileView(document.getElementById("pvbox"), m.url, m.title); else document.getElementById("pvbox").innerHTML = `<iframe src="${esc(m.url)}" style="border:0;width:100%;height:100%;background:#fff"></iframe>`;
     document.getElementById("pvx").onclick = () => ov.remove();
     document.getElementById("pvs").onclick = async () => { try { const b = document.getElementById("pvn").value.trim(); if (b) await db.upsert("material_notes", [{ user_id: me.id, material_id: m.id, body: b }]); else await db.delWhere("material_notes", { user_id: me.id, material_id: m.id }); toast("اتحفظت"); } catch (e) { toast(e.message); } };
   };
